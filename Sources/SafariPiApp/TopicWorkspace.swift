@@ -1,0 +1,387 @@
+import Combine
+import Foundation
+import SafariPiCore
+
+@MainActor final class TopicWorkspace: ObservableObject {
+    @Published private(set) var model = TopicConversations()
+    @Published private(set) var scopeID = "standalone"
+    @Published private(set) var title = "独立对话"
+    @Published private(set) var activeNativeTabGroup: String?
+    @Published private(set) var activePhysicalTab: SafariPhysicalTabID?
+    @Published private(set) var isViewingHistoricalOverride = false
+
+    let archive: ConversationArchive
+    private let isEphemeral: () -> Bool
+    private var manualSelection: (scopeID: String, tabSignature: String)?
+    private var explicitTabScope: (scopeID: String, tabSignature: String)?
+    private var physicalTabScopes: [String: String] = [:]
+    private var physicalGenerationsByProfile: [String: String] = [:]
+    var onChange: ((String) -> Void)?
+
+    init(
+        archive: ConversationArchive = ConversationArchive(),
+        isEphemeral: @escaping () -> Bool = { false }
+    ) {
+        self.archive = archive
+        self.isEphemeral = isEphemeral
+    }
+
+    private func tabSignature(
+        for tab: TrackedTabInfo?,
+        nativeTabGroup: String?,
+        physicalTab: SafariPhysicalTabID? = nil
+    ) -> String {
+        let physicalKey = (physicalTab?.isValid == true) ? physicalTab!.compositeKey : ""
+        return "\(physicalKey)\n\(tab?.id ?? "")\n\(tab?.url ?? "")\n\(nativeTabGroup ?? "")"
+    }
+
+    func reconcileLivePhysicalTabs(launchGeneration: String, profileID: String, liveTabIDs: Set<Int>) {
+        acceptPhysicalGeneration(launchGeneration, profileID: profileID)
+        let prefix = "ext:\(launchGeneration):\(profileID):"
+        physicalTabScopes = physicalTabScopes.filter { key, _ in
+            guard key.hasPrefix(prefix) else { return true }
+            let rawID = String(key.dropFirst(prefix.count))
+            guard let tabID = Int(rawID) else { return false }
+            return liveTabIDs.contains(tabID)
+        }
+    }
+
+    func scopeForPhysicalTab(_ physicalTab: SafariPhysicalTabID) -> String? {
+        guard physicalTab.isValid else { return nil }
+        return physicalTabScopes[physicalTab.compositeKey]
+    }
+
+    func linkOpenedPhysicalTab(_ physicalTab: SafariPhysicalTabID, toScope sourceScope: String) {
+        guard physicalTab.isValid, activeNativeTabGroup == nil else { return }
+        acceptPhysicalGeneration(physicalTab.launchGeneration, profileID: physicalTab.profileID)
+        physicalTabScopes[physicalTab.compositeKey] = sourceScope
+    }
+
+    private func acceptPhysicalGeneration(_ generation: String, profileID: String) {
+        if let previous = physicalGenerationsByProfile[profileID], previous != generation {
+            let prefix = "ext:\(previous):\(profileID):"
+            physicalTabScopes = physicalTabScopes.filter { !$0.key.hasPrefix(prefix) }
+        }
+        physicalGenerationsByProfile[profileID] = generation
+    }
+
+    func currentBindingKey(for tab: TrackedTabInfo?, nativeTabGroup: String?) -> String? {
+        if let key = WebConversationIdentity.bindingKey(url: tab?.url, nativeTabGroup: nativeTabGroup) {
+            return key
+        }
+        if tab == nil {
+            return "standalone"
+        }
+        return nil
+    }
+
+    func contextHint(for scope: String, registry: SafariTabRegistry) -> ConversationContextHint? {
+        // The registry/group already belongs to the newly selected context when
+        // the backend saves its retiring scope. Keep the old archive identity;
+        // never reconstruct it from another page just to fill missing metadata.
+        guard scope == scopeID else { return nil }
+        if isViewingHistoricalOverride && manualSelection?.scopeID == scope {
+            // Preserve the historical conversation's original site/page/group identity.
+            return nil
+        }
+        return ConversationContextHint(
+            title: registry.activeTab?.title,
+            url: registry.activeTab?.url,
+            nativeTabGroup: activeNativeTabGroup
+        )
+    }
+
+    func update(
+        _ registry: SafariTabRegistry,
+        nativeTabGroup: String? = nil,
+        physicalTab: SafariPhysicalTabID? = nil,
+        livePhysicalTabs: (launchGeneration: String, profileID: String, tabIDs: Set<Int>)? = nil
+    ) {
+        if let live = livePhysicalTabs {
+            reconcileLivePhysicalTabs(
+                launchGeneration: live.launchGeneration,
+                profileID: live.profileID,
+                liveTabIDs: live.tabIDs
+            )
+        }
+        let validPhysicalTab = (physicalTab?.isValid == true) ? physicalTab : nil
+        if let p = validPhysicalTab {
+            acceptPhysicalGeneration(p.launchGeneration, profileID: p.profileID)
+            activePhysicalTab = p
+        } else {
+            activePhysicalTab = nil
+        }
+
+        let cleanGroup = nativeTabGroup?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedGroup = (cleanGroup?.isEmpty == false) ? cleanGroup : nil
+        activeNativeTabGroup = resolvedGroup
+
+        let ephemeral = isEphemeral()
+        let sig = tabSignature(for: registry.activeTab, nativeTabGroup: resolvedGroup, physicalTab: validPhysicalTab)
+
+        if let manual = manualSelection {
+            if manual.tabSignature == sig {
+                isViewingHistoricalOverride = true
+                title = archive.record(for: manual.scopeID, ephemeral: ephemeral)?.title ?? "历史对话"
+                if manual.scopeID != scopeID {
+                    scopeID = manual.scopeID
+                    onChange?(manual.scopeID)
+                }
+                return
+            }
+            manualSelection = nil
+            isViewingHistoricalOverride = false
+        }
+
+        if let explicit = explicitTabScope {
+            if explicit.tabSignature == sig {
+                updateTitleForCurrentContext(registry: registry)
+                if explicit.scopeID != scopeID {
+                    scopeID = explicit.scopeID
+                    onChange?(explicit.scopeID)
+                }
+                return
+            }
+            explicitTabScope = nil
+        }
+
+        let next: String
+        if let resolvedGroup {
+            let bKey = "tabgroup:" + resolvedGroup
+            next = archive.activeScope(forBinding: bKey, ephemeral: ephemeral)
+                ?? SafariTabGroupParser.deterministicScopeID(forGroupName: resolvedGroup)
+            title = "标签页组：\(resolvedGroup)"
+        } else if let tab = registry.activeTab {
+            if let p = validPhysicalTab {
+                if let pinnedScope = physicalTabScopes[p.compositeKey] {
+                    next = pinnedScope
+                } else {
+                    // Legacy URL/index lineage is not authority to share a different
+                    // physical tab. Only linkOpenedPhysicalTab may authorize sharing.
+                    let candidate: String
+                    if let identity = WebConversationIdentity.identify(tab.url) {
+                        let bKey = "page:" + identity.pageKey
+                        candidate = archive.activeScope(forBinding: bKey, ephemeral: ephemeral)
+                            ?? WebConversationIdentity.deterministicScopeID(forPageKey: identity.pageKey)
+                    } else {
+                        candidate = model.scope(for: tab, allTabs: registry.tabs, nativeTabGroup: nil)
+                    }
+                    // Strictly isolate duplicate-URL tabs: if another live physical tab already holds `candidate`,
+                    // assign this physical tab a brand-new conversation scope.
+                    if physicalTabScopes.values.contains(candidate) {
+                        next = UUID().uuidString
+                    } else {
+                        next = candidate
+                    }
+                    physicalTabScopes[p.compositeKey] = next
+                }
+            } else if let linked = model.resolveLinkedScope(for: tab) {
+                next = linked
+            } else if let identity = WebConversationIdentity.identify(tab.url) {
+                let sameURL = registry.tabs.filter { $0.windowId == tab.windowId && $0.url == tab.url }
+                if sameURL.count <= 1 {
+                    let bKey = "page:" + identity.pageKey
+                    next = archive.activeScope(forBinding: bKey, ephemeral: ephemeral)
+                        ?? WebConversationIdentity.deterministicScopeID(forPageKey: identity.pageKey)
+                } else {
+                    next = model.scope(for: tab, allTabs: registry.tabs, nativeTabGroup: nil)
+                }
+            } else {
+                next = model.scope(for: tab, allTabs: registry.tabs, nativeTabGroup: nil)
+            }
+            let displayTitle = tab.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            title = displayTitle.isEmpty ? (tab.host.isEmpty ? "当前网页" : tab.host) : displayTitle
+        } else {
+            next = archive.activeScope(forBinding: "standalone", ephemeral: ephemeral) ?? "standalone"
+            title = "独立对话"
+        }
+
+        if next != scopeID {
+            scopeID = next
+            onChange?(next)
+        }
+    }
+
+    func selectHistoricalConversation(_ targetScopeID: String, registry: SafariTabRegistry) {
+        guard ConversationArchive.isValidScopeKey(targetScopeID) else { return }
+        explicitTabScope = nil
+        let ephemeral = isEphemeral()
+        let record = archive.record(for: targetScopeID, ephemeral: ephemeral)
+        let bKey = currentBindingKey(for: registry.activeTab, nativeTabGroup: activeNativeTabGroup)
+
+        let matchesCurrentBinding: Bool
+        if let group = activeNativeTabGroup, !group.isEmpty {
+            matchesCurrentBinding = record?.nativeTabGroup == group
+        } else if let url = registry.activeTab?.url, let currentID = WebConversationIdentity.identify(url) {
+            matchesCurrentBinding = record?.pageKey == currentID.pageKey
+        } else {
+            matchesCurrentBinding = registry.activeTab == nil && record?.pageKey == nil && record?.nativeTabGroup == nil
+        }
+
+        if matchesCurrentBinding, let bKey {
+            archive.setActiveScope(targetScopeID, forBinding: bKey, ephemeral: ephemeral)
+            if let tab = registry.activeTab {
+                model.bindPage(tab: tab, scopeID: targetScopeID)
+            }
+            if activeNativeTabGroup == nil, let p = activePhysicalTab, p.isValid {
+                physicalTabScopes[p.compositeKey] = targetScopeID
+            }
+            manualSelection = nil
+            isViewingHistoricalOverride = false
+            updateTitleForCurrentContext(registry: registry)
+        } else {
+            let sig = tabSignature(for: registry.activeTab, nativeTabGroup: activeNativeTabGroup, physicalTab: activePhysicalTab)
+            manualSelection = (targetScopeID, sig)
+            isViewingHistoricalOverride = true
+            title = record?.title ?? "历史对话"
+        }
+
+        if targetScopeID != scopeID {
+            scopeID = targetScopeID
+            onChange?(targetScopeID)
+        }
+    }
+
+    func returnToCurrentPage(registry: SafariTabRegistry) {
+        manualSelection = nil
+        explicitTabScope = nil
+        isViewingHistoricalOverride = false
+        update(registry, nativeTabGroup: activeNativeTabGroup, physicalTab: activePhysicalTab)
+    }
+
+    @discardableResult
+    func startNewConversation(registry: SafariTabRegistry, physicalTab: SafariPhysicalTabID? = nil) -> String {
+        let ephemeral = isEphemeral()
+        let newID = UUID().uuidString
+        manualSelection = nil
+        isViewingHistoricalOverride = false
+        let resolvedPhysical = (physicalTab?.isValid == true) ? physicalTab : activePhysicalTab
+        let sig = tabSignature(for: registry.activeTab, nativeTabGroup: activeNativeTabGroup, physicalTab: resolvedPhysical)
+        explicitTabScope = (newID, sig)
+        if let bKey = currentBindingKey(for: registry.activeTab, nativeTabGroup: activeNativeTabGroup) {
+            archive.setActiveScope(newID, forBinding: bKey, ephemeral: ephemeral)
+        }
+        if let tab = registry.activeTab {
+            model.bindPage(tab: tab, scopeID: newID)
+        }
+        if activeNativeTabGroup == nil, let p = resolvedPhysical, p.isValid {
+            physicalTabScopes[p.compositeKey] = newID
+        }
+        updateTitleForCurrentContext(registry: registry)
+        scopeID = newID
+        onChange?(newID)
+        return newID
+    }
+
+    /// Computes and binds the replacement scope after deleting `deletedID`, without triggering `onChange`
+    /// so `PiRpcClient.deleteConversation` can delete-then-switch atomically without resurrecting the deleted archive.
+    func prepareReplacementAfterDeleting(_ deletedID: String, registry: SafariTabRegistry) -> String {
+        let ephemeral = isEphemeral()
+        model.forgetScope(deletedID)
+        physicalTabScopes = physicalTabScopes.filter { $0.value != deletedID }
+        if manualSelection?.scopeID == deletedID {
+            manualSelection = nil
+            isViewingHistoricalOverride = false
+        }
+        if explicitTabScope?.scopeID == deletedID {
+            explicitTabScope = nil
+        }
+
+        let replacement: String
+        let sig = tabSignature(for: registry.activeTab, nativeTabGroup: activeNativeTabGroup, physicalTab: activePhysicalTab)
+        if let bKey = currentBindingKey(for: registry.activeTab, nativeTabGroup: activeNativeTabGroup) {
+            if let existing = archive.nextConversation(forBinding: bKey, excluding: deletedID, ephemeral: ephemeral) {
+                replacement = existing
+            } else {
+                replacement = UUID().uuidString
+                explicitTabScope = (replacement, sig)
+            }
+            archive.setActiveScope(replacement, forBinding: bKey, ephemeral: ephemeral)
+        } else {
+            replacement = UUID().uuidString
+            explicitTabScope = (replacement, sig)
+        }
+
+        if let tab = registry.activeTab {
+            model.bindPage(tab: tab, scopeID: replacement)
+        }
+        if activeNativeTabGroup == nil, let p = activePhysicalTab, p.isValid {
+            physicalTabScopes[p.compositeKey] = replacement
+        }
+        updateTitleForCurrentContext(registry: registry)
+        scopeID = replacement
+        return replacement
+    }
+
+    private func updateTitleForCurrentContext(registry: SafariTabRegistry) {
+        if let group = activeNativeTabGroup {
+            title = "标签页组：\(group)"
+        } else if let tab = registry.activeTab {
+            let displayTitle = tab.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            title = displayTitle.isEmpty ? (tab.host.isEmpty ? "当前网页" : tab.host) : displayTitle
+        } else {
+            title = "独立对话"
+        }
+    }
+
+    func forgetScope(_ id: String) {
+        model.forgetScope(id)
+        physicalTabScopes = physicalTabScopes.filter { $0.value != id }
+    }
+
+    func topic(for tab: TrackedTabInfo) -> ConversationTopic? { model.topic(for: tab) }
+    func rename(id: String, name: String, registry: SafariTabRegistry) {
+        model.rename(id: id, name: name)
+        update(registry, nativeTabGroup: activeNativeTabGroup)
+    }
+    func bind(id: String, window: Int, registry: SafariTabRegistry) {
+        model.bind(id: id, windowID: window)
+        update(registry, nativeTabGroup: activeNativeTabGroup)
+    }
+
+    @discardableResult func create(name: String, window: Int?, registry: SafariTabRegistry) -> ConversationTopic {
+        let id = UUID(uuidString: scopeID) == nil ? UUID().uuidString : scopeID
+        if model.topics.contains(where: { $0.id == id }) {
+            if let window { model.bind(id: id, windowID: window) }
+            model.rename(id: id, name: name)
+            update(registry, nativeTabGroup: activeNativeTabGroup)
+            return model.topics.first { $0.id == id }!
+        }
+        let result = model.create(id: id, name: name, windowID: window)
+        update(registry, nativeTabGroup: activeNativeTabGroup)
+        return result
+    }
+
+    func linkOpenedTab(
+        sourceTab: TrackedTabInfo?,
+        sourceScope: String,
+        openedWindowID: Int,
+        openedTabIndex: Int,
+        openedURL: String,
+        name: String? = nil,
+        registry: SafariTabRegistry
+    ) {
+        model.linkOpenedTab(
+            sourceTab: sourceTab,
+            sourceScope: sourceScope,
+            openedWindowID: openedWindowID,
+            openedTabIndex: openedTabIndex,
+            openedURL: openedURL,
+            name: name
+        )
+        update(registry, nativeTabGroup: activeNativeTabGroup)
+    }
+
+    func contextTabs(_ registry: SafariTabRegistry) -> [TrackedTabInfo] {
+        guard let tab = registry.activeTab else { return [] }
+        if activeNativeTabGroup != nil {
+            // Safari's AppleEvents window.tabs() returns the tabs currently in that window's active Tab Group.
+            return registry.tabs.filter { $0.windowId == tab.windowId }
+        }
+        if let group = model.topic(for: tab) {
+            let members = model.members(of: group.id, in: registry.tabs)
+            if !members.isEmpty { return members }
+        }
+        return [tab]
+    }
+}

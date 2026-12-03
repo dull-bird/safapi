@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "SafaPi Safari 扩展",
+  "description": "为 SafaPi 提供标签元数据与选区核验。物理标签绑定和自动清理尚待验收。",
+  "version": "0.7.4",
+  "permissions": [
+    "contextMenus",
+    "tabs",
+    "activeTab",
+    "scripting",
+    "nativeMessaging",
+    "alarms"
+  ],
+  "background": {
+    "scripts": ["background.js"],
+    "persistent": false
+  },
+  "action": {
+    "default_title": "SafaPi",
+    "default_popup": "popup.html"
+  }
+}

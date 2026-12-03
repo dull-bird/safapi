@@ -1,0 +1,317 @@
+// Shared SafaPi tool definitions exposed via private MCP for ACP backends.
+// Keep schemas aligned with Resources/safari-pi-bridge.ts.
+
+const tabIdSchema = { type: 'string', minLength: 1, maxLength: 64 };
+const reasonSchema = { type: 'string', minLength: 4, maxLength: 300 };
+const boundedTextSchema = { type: 'string', minLength: 1, maxLength: 300 };
+const docIdSchema = { type: 'string', minLength: 1, maxLength: 64 };
+const offsetSchema = { type: 'integer', minimum: 0, maximum: 5000000 };
+const lengthSchema = { type: 'integer', minimum: 200, maximum: 12000 };
+
+export const SAFARI_TOOL_DEFS = [
+  {
+    name: 'safari_current_tab',
+    operation: 'current_tab',
+    readOnly: true,
+    description: 'Fresh active tab metadata, related tabs, optionally bounded page text. Use safari_inspect_tab for paragraph citations, forms and video.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        includeContent: { type: 'boolean' },
+        offset: offsetSchema,
+        length: lengthSchema,
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'safari_list_tabs',
+    operation: 'list_tabs',
+    readOnly: true,
+    description: 'List current conversation/group tabs, including pinned tabs; pin state may be unknown. Use safari_find_tabs with scope=all, query and reason for deliberate cross-context discovery.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        limit: { type: 'integer', minimum: 1, maximum: 100 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'safari_find_tabs',
+    operation: 'find_tabs',
+    readOnly: true,
+    description: 'Find open tabs by title, domain, arXiv ID or repository.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: boundedTextSchema,
+        reason: reasonSchema,
+        scope: { type: 'string', enum: ['group', 'all'] },
+        limit: { type: 'integer', minimum: 1, maximum: 30 },
+      },
+      required: ['query'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'safari_read_tab',
+    operation: 'read_tab',
+    readOnly: true,
+    description: 'Read bounded text/selection with pagination. For clickable exact paragraph citations use safari_inspect_tab.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tabId: tabIdSchema,
+        reason: reasonSchema,
+        offset: offsetSchema,
+        length: lengthSchema,
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'safari_focus_tab',
+    operation: 'focus_tab',
+    readOnly: false,
+    description: 'Focus an existing tab when requested. Does not close anything.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tabId: tabIdSchema,
+      },
+      required: ['tabId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'safari_inspect_tab',
+    operation: 'inspect_tab',
+    readOnly: true,
+    description: 'Read fresh rendered page: documentId, paragraph blocks with citationURL, selection, visible editable fields/old values, links, video time and accessible captions. No audio or OCR. Must inspect before fill or seek.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tabId: tabIdSchema,
+        reason: reasonSchema,
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'safari_open_url',
+    operation: 'open_url',
+    readOnly: false,
+    description: 'Open public HTTP(S) URL as a NEW tab in the SAME current Safari window (never spawns extra windows when a window is open), automatically joining the current conversation. Uses native Safari operations; no Safari extension required.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', minLength: 1, maxLength: 4000 },
+        groupName: { type: 'string', minLength: 1, maxLength: 80 },
+      },
+      required: ['url'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'safari_close_temp_tabs',
+    operation: 'close_temp_tabs',
+    readOnly: false,
+    description: 'Automatic tab cleanup is currently unavailable. This endpoint returns an explicit refusal and never closes any tab. Do not claim cleanup succeeded.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tabIds: { type: 'array', items: { type: 'integer', minimum: 1 }, minItems: 1, maxItems: 32 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'safari_fill_field',
+    operation: 'fill_field',
+    readOnly: false,
+    description: 'Fill one freshly inspected non-sensitive field, only when user requests filling/drafting. Host checks same document, URL and old value. NEVER submits, sends or clicks buttons. Re-inspect after each fill.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tabId: tabIdSchema,
+        documentId: docIdSchema,
+        elementId: docIdSchema,
+        value: { type: 'string', maxLength: 16000 },
+      },
+      required: ['tabId', 'documentId', 'elementId', 'value'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'safari_locate',
+    operation: 'locate',
+    readOnly: false,
+    description: 'Scroll/highlight a previously read paragraph using the UUID from its host citationURL. Rejects stale document or quote.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        citationId: { type: 'string', minLength: 36, maxLength: 36 },
+      },
+      required: ['citationId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'safari_highlight_page',
+    operation: 'highlight_page',
+    readOnly: false,
+    description: 'Apply or clear local read-only key-point highlights and brief note tooltips on a freshly inspected webpage. Never modifies page forms or data. Requires documentId and exact elementId/quote from safari_inspect_tab.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['apply', 'clear'] },
+        tabId: tabIdSchema,
+        documentId: docIdSchema,
+        highlights: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 6,
+          items: {
+            type: 'object',
+            properties: {
+              elementId: docIdSchema,
+              quote: { type: 'string', minLength: 4, maxLength: 240 },
+              note: { type: 'string', minLength: 1, maxLength: 140 },
+              kind: { type: 'string', enum: ['key', 'caution', 'concept', 'takeaway'] },
+            },
+            required: ['elementId', 'quote', 'note'],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'safari_seek_video',
+    operation: 'seek_video',
+    readOnly: false,
+    description: 'Seek an inspected audio/video to a known time. Does not start playback or transcribe.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tabId: tabIdSchema,
+        documentId: docIdSchema,
+        elementId: docIdSchema,
+        seconds: { type: 'number', minimum: 0, maximum: 1000000 },
+      },
+      required: ['tabId', 'documentId', 'elementId', 'seconds'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'safari_video_danmaku',
+    operation: 'video_danmaku',
+    readOnly: false,
+    description: 'Send or clear pure local AI danmaku overlay on the current video player in Safari. Never submits real network danmaku or comments to any website. Requires verified documentId from safari_inspect_tab.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['send', 'clear'] },
+        tabId: tabIdSchema,
+        documentId: docIdSchema,
+        items: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 6,
+          items: {
+            type: 'object',
+            properties: {
+              text: { type: 'string', minLength: 1, maxLength: 60 },
+              style: { type: 'string', enum: ['insight', 'explain', 'vocab', 'question', 'react'] },
+              mode: { type: 'string', enum: ['scroll', 'top'] },
+            },
+            required: ['text'],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'safari_history',
+    operation: 'history',
+    readOnly: true,
+    description: 'Search observed browsing this SafaPi session, or Safari on-disk history only when scope=safari. Read only, bounded; OS privacy permissions may deny disk history.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', maxLength: 300 },
+        scope: { type: 'string', enum: ['session', 'safari'] },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'safari_topic',
+    operation: 'topic',
+    readOnly: true,
+    description: 'List active Safari native Tab Group (when detected) and SafaPi linked conversation groups, or rename current automatic group.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['list', 'rename'] },
+        name: { type: 'string', minLength: 1, maxLength: 80 },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'safari_pin_tab',
+    operation: 'pin_tab',
+    readOnly: false,
+    description: 'Pin/unpin a specified tab using Safari accessibility menus; requires Accessibility permission and verified menu state.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tabId: tabIdSchema,
+        pinned: { type: 'boolean' },
+      },
+      required: ['tabId', 'pinned'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'web_search',
+    operation: 'web_search',
+    readOnly: true,
+    description: 'Direct public search without opening browser tabs. Default Exa general search. Explicit Brave or news/images/videos/places uses the saved credential-safe Brave launcher. Minimal public topic queries only; returns at most 5 source links.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', minLength: 1, maxLength: 500 },
+        provider: { type: 'string', enum: ['exa', 'brave'] },
+        index: { type: 'string', enum: ['web', 'news', 'images', 'videos', 'places'] },
+      },
+      required: ['query'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'web_read',
+    operation: 'web_read',
+    readOnly: true,
+    description: 'Extract a known public credential-free URL via Exa. Never send private/logged-in/signed URLs; use Safari tools for those pages.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', minLength: 1, maxLength: 4000 },
+      },
+      required: ['url'],
+      additionalProperties: false,
+    },
+  },
+];
+
+export const SAFARI_TOOL_BY_NAME = new Map(SAFARI_TOOL_DEFS.map(t => [t.name, t]));
+export const ALLOWED_SAFAPI_TOOL_NAMES = new Set(SAFARI_TOOL_DEFS.map(t => t.name));

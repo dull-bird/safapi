@@ -1,0 +1,16 @@
+.build/
+.swiftpm/
+.pi/
+node_modules/
+__pycache__/
+*.pyc
+dist/
+*.dmg
+.DS_Store
+.env
+.env.*
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+TESTING.md
+docs/*
+!docs/privacy-and-release-hygiene.md

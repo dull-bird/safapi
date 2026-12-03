@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SafaPi — Native AI Reading Sidebar for Safari on macOS</title>
+  <meta name="description" content="A lightweight macOS AI companion docked beside Safari. Connect AGY, Pi, Claude Code, Codex, or Kimi CLI with plugin-free native Apple Events, highlights, citations, and strict permissions.">
+  <link rel="canonical" href="https://dull-bird.github.io/safapi/">
+  <meta property="og:title" content="SafaPi — Native AI Reading Sidebar for Safari on macOS">
+  <meta property="og:description" content="A lightweight macOS AI companion docked beside Safari. Connect AGY, Pi, Claude Code, Codex, or Kimi CLI with plugin-free native Apple Events, highlights, and citations.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://dull-bird.github.io/safapi/">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="#top" aria-label="SafaPi Home">
+        <img class="brand-icon" src="favicon.svg" alt="" width="24" height="24">
+        <span class="brand-name">SafaPi</span>
+        <span class="version-pill">v0.8.0</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary Navigation">
+        <a href="#demo" data-i18n="navDemo">Interactive Demo</a>
+        <a href="#features" data-i18n="navFeatures">Capabilities</a>
+        <a href="#backends" data-i18n="navBackends">Backends</a>
+        <a href="#boundaries" data-i18n="navBoundaries">Safety</a>
+      </nav>
+      <div class="nav-controls">
+        <button id="lang-toggle" class="chip-btn" type="button" aria-label="Switch Language">中文</button>
+        <button id="theme-toggle" class="chip-btn" type="button" aria-label="Toggle Theme">☾</button>
+        <a class="cta-small" href="https://github.com/dull-bird/safapi" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="eyebrow">
+            <span class="dot-live"></span>
+            <span data-i18n="heroEyebrow">macOS 14+ · Native Swift · Plugin-Free by Default</span>
+          </div>
+          <h1 data-i18n="heroTitle">The browser stays Safari.<br>The intelligence stays yours.</h1>
+          <p class="hero-sub" data-i18n="heroSub">
+            SafaPi docks natively beside Safari without web extensions. Pick a backend you already run—AGY, Pi, Claude Code, Codex, or Kimi CLI—and read repos, papers, docs, and videos with real DOM highlights and verifiable citations.
+          </p>
+
+          <div class="install-bar" id="quickstart" role="region" aria-label="Quick Install Command">
+            <span class="install-prompt">$</span>
+            <code id="install-cmd">git clone https://github.com/dull-bird/safapi.git && cd safapi && ./scripts/build-app.sh</code>
+            <button id="copy-install" class="copy-btn" type="button" data-i18n="copyCmd">Copy</button>
+          </div>
+
+          <div class="hero-actions">
+            <a class="btn-primary" href="#demo" data-i18n="heroTryDemo">Try Interactive Split View</a>
+            <a class="btn-secondary" href="https://github.com/dull-bird/safapi#quick-start" target="_blank" rel="noopener noreferrer" data-i18n="heroReadDocs">Build from Source</a>
+          </div>
+        </div>
+      </div>
+
+      <!-- Interactive Split-Screen Showcase -->
+      <div class="container showcase-wrap" id="demo">
+        <div class="showcase-toolbar">
+          <div class="segmented" role="tablist" aria-label="Page Scenarios">
+            <button class="seg-btn active" type="button" data-page="github" data-i18n="tabGithub">GitHub Repo</button>
+            <button class="seg-btn" type="button" data-page="arxiv" data-i18n="tabArxiv">arXiv Paper</button>
+            <button class="seg-btn" type="button" data-page="video" data-i18n="tabVideo">Video Lecture</button>
+          </div>
+          <div class="showcase-toggles">
+            <button id="toggle-highlights" class="pill-toggle active" type="button" data-i18n="toggleHighlights">✨ Highlights: On</button>
+            <button id="trigger-selection" class="pill-toggle" type="button" data-i18n="triggerQuote">π Simulate Selection Pill</button>
+          </div>
+        </div>
+
+        <div class="split-frame">
+          <!-- Left: Mock Safari Window -->
+          <section class="safari-window" aria-label="Safari Preview">
+            <div class="window-chrome">
+              <div class="traffic-lights" aria-hidden="true">
+                <span class="tl red"></span>
+                <span class="tl yellow"></span>
+                <span class="tl green"></span>
+              </div>
+              <div class="address-bar">
+                <span class="lock-icon" aria-hidden="true">🔒</span>
+                <span id="safari-url" class="url-text">github.com/apple/swift-collections</span>
+              </div>
+              <div class="chrome-status" id="safari-ready-pill" data-i18n="safariReady">documentId verified</div>
+            </div>
+            <div class="safari-body" id="safari-page-content">
+              <!-- Populated by app.js -->
+            </div>
+          </section>
+
+          <!-- Right: Docked SafaPi Sidebar -->
+          <aside class="safapi-panel" aria-label="SafaPi Sidebar Preview">
+            <div class="panel-topbar">
+              <div class="panel-brand">
+                <span class="status-dot"></span>
+                <strong>SafaPi</strong>
+                <span id="protocol-tag" class="proto-badge">ACP + Private MCP</span>
+              </div>
+              <select id="backend-select" class="backend-select" aria-label="Select Agent Backend">
+                <option value="agy">AGY · gemini-4-neon</option>
+                <option value="pi">Pi · User Default</option>
+                <option value="claude">Claude Code · ACP</option>
+                <option value="codex">Codex · ACP</option>
+                <option value="kimi">Kimi CLI · ACP</option>
+              </select>
+            </div>
+
+            <div class="page-card">
+              <div class="page-card-head">
+                <span id="card-site-type" class="site-tag">Code Repo</span>
+                <span id="card-status" class="card-ready">正文已就绪</span>
+              </div>
+              <div id="card-page-title" class="page-card-title">apple/swift-collections</div>
+            </div>
+
+            <div class="chat-scroll" id="chat-scroll">
+              <!-- Messages populated by app.js -->
+            </div>
+
+            <div class="quick-actions" id="quick-actions">
+              <!-- Action pills populated by app.js -->
+            </div>
+
+            <div class="composer">
+              <div id="staged-quote" class="staged-quote" hidden>
+                <span id="staged-quote-text" class="staged-quote-text"></span>
+                <button id="clear-quote" type="button" aria-label="Remove Quote">×</button>
+              </div>
+              <div class="composer-row">
+                <input id="demo-input" type="text" placeholder="Ask about this page…" aria-label="Ask SafaPi">
+                <button id="demo-send" class="send-btn" type="button" data-i18n="sendBtn">Send</button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bento Features -->
+    <section class="section" id="features">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="featuresTitle">Designed to stay out of the webpage's way.</h2>
+          <p data-i18n="featuresSub">Zero browser extensions injected into your sessions. Fast document-space overlays backed by verifiable DOM contracts.</p>
+        </div>
+        <div class="bento-grid">
+          <article class="bento-card bento-wide">
+            <span class="bento-tag" data-i18n="b1Tag">Architecture</span>
+            <h3 data-i18n="b1Title">One Native Frontend, Any Backend</h3>
+            <p data-i18n="b1Desc">Switch between AGY, Pi, Claude Code, Codex, and Kimi CLI from the top bar. Each backend remembers its own model and thinking level independently without touching ~/.pi/agent/settings.json or auth.json.</p>
+          </article>
+          <article class="bento-card">
+            <span class="bento-tag" data-i18n="b2Tag">Selection</span>
+            <h3 data-i18n="b2Title">120Hz Selection Pill</h3>
+            <p data-i18n="b2Desc">Positioned in document coordinates with drag-deferred pointer tracking and multi-line client rects. Scrolls natively with zero jitter and never blocks text underneath.</p>
+          </article>
+          <article class="bento-card">
+            <span class="bento-tag" data-i18n="b3Tag">Highlights</span>
+            <h3 data-i18n="b3Title">Read-Only Key Points</h3>
+            <p data-i18n="b3Desc">CSS Custom Highlight API + isolated Shadow DOM gutter markers and non-overlapping notes. Never mutates page forms or DOM state.</p>
+          </article>
+          <article class="bento-card">
+            <span class="bento-tag" data-i18n="b4Tag">Tab Groups</span>
+            <h3 data-i18n="b4Title">Native Tab Group Scopes</h3>
+            <p data-i18n="b4Desc">Detects active Safari Tab Groups via Accessibility. Every group shares an isolated conversation history that travels with you across restarts.</p>
+          </article>
+          <article class="bento-card bento-wide">
+            <span class="bento-tag" data-i18n="b5Tag">Transcript</span>
+            <h3 data-i18n="b5Title">Offline WKWebView + KaTeX + Symmetric Controls</h3>
+            <p data-i18n="b5Desc">Local marked + KaTeX + 20 bundled WOFF2 fonts verified by SHA-256. Drag-select seamlessly across turns, jump via the right-edge turn rail, and copy, quote, or collapse both user prompts and assistant replies.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Backends Table -->
+    <section class="section alt-bg" id="backends">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="backendsTitle">Supported Agent CLIs</h2>
+          <p data-i18n="backendsSub">Runs locally over stdio/Unix sockets. Bring the subscriptions or API keys you already use in terminal.</p>
+        </div>
+        <div class="table-card">
+          <table>
+            <thead>
+              <tr>
+                <th data-i18n="thBackend">Backend</th>
+                <th data-i18n="thProtocol">Protocol</th>
+                <th data-i18n="thCommand">Auto-Detected Binary</th>
+                <th data-i18n="thNotes">Permission Model</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>AGY (Antigravity)</strong> <span class="badge-default" data-i18n="defaultBadge">Default</span></td>
+                <td><code>ACP + Private MCP</code></td>
+                <td><code>agy acp --stdio</code></td>
+                <td data-i18n="permAcp">Strict session/request_permission gate (mcp_safapi_* only)</td>
+              </tr>
+              <tr>
+                <td><strong>Pi</strong></td>
+                <td><code>Isolated Pi RPC</code></td>
+                <td><code>pi</code></td>
+                <td data-i18n="permPi">No global extensions, skills, shell, or builtin tools</td>
+              </tr>
+              <tr>
+                <td><strong>Claude Code</strong></td>
+                <td><code>ACP + Private MCP</code></td>
+                <td><code>claude-code-acp</code> / <code>claude-agent-acp</code></td>
+                <td data-i18n="permAcp">Strict session/request_permission gate (mcp_safapi_* only)</td>
+              </tr>
+              <tr>
+                <td><strong>Codex</strong></td>
+                <td><code>ACP + Private MCP</code></td>
+                <td><code>codex-acp</code></td>
+                <td data-i18n="permAcp">Strict session/request_permission gate (mcp_safapi_* only)</td>
+              </tr>
+              <tr>
+                <td><strong>Kimi CLI</strong></td>
+                <td><code>ACP + Private MCP</code></td>
+                <td><code>kimi acp</code></td>
+                <td data-i18n="permAcp">Strict session/request_permission gate (mcp_safapi_* only)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- What SafaPi Doesn't Do (Pi ethos) -->
+    <section class="section" id="boundaries">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="boundTitle">What SafaPi Doesn't Do</h2>
+          <p data-i18n="boundSub">Explicit fail-closed boundaries inspired by minimal developer tools—auditable directly in code.</p>
+        </div>
+        <div class="manifesto-box">
+<pre id="manifesto-text"></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>SafaPi</strong> · <span data-i18n="footerLicense">MIT Licensed Open Source macOS App</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/dull-bird/safapi" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/dull-bird/safapi/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer" data-i18n="footerSecurity">Security</a>
+        <a href="https://github.com/dull-bird/safapi/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer" data-i18n="footerChangelog">Changelog</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

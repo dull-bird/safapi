@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test-js-and-packaging:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Verify bundled Markdown renderer assets
+        run: python3 scripts/check-renderer-assets.py
+      - name: Run JavaScript browser & runtime tests
+        run: npm ci --ignore-scripts && npm test
+      - name: Run Python packaging & UI policy tests
+        run: python3 -m unittest discover -s Tests/Packaging -p 'test_*.py' -v
+      - name: Validate homepage script syntax
+        run: node --check website/app.js
+
+  test-swift-and-build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Swift test suite
+        run: swift test
+      - name: Build plugin-free app bundle
+        run: ./scripts/build-app.sh
+      - name: Run bundle CLI self-test
+        run: dist/SafaPi.app/Contents/MacOS/SafaPi --self-test

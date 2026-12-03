@@ -1,0 +1,36 @@
+SafaPi local Markdown and math renderer
+
+Includes marked 18.2.0 and KaTeX 0.19.1 with 20 bundled WOFF2 fonts.
+Their complete upstream notices are preserved in Markdown/marked.LICENSE
+and Markdown/katex.LICENSE. Source versions/integrity: Markdown/README.md
+and Markdown/manifest.json. There is no CDN or runtime download.
+
+SafaPi existing-caption integration
+
+The Bilibili metadata -> selected part -> subtitle track -> timed caption
+workflow is informed by and adapted from the MIT-licensed public predecessor
+of vCaptions: https://github.com/IndieKKY/bilibili-subtitle
+Reviewed commit: 2b09b34483c98715eeed1f3d2fb60e85b87e99ac
+This is not a claim to include the current Chrome Store extension.
+
+MIT License
+
+Copyright 2023 IndieKKY
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

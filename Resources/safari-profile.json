@@ -1,0 +1,13 @@
+{
+  "id": "safari-companion",
+  "version": "0.8.0",
+  "model": null,
+  "tools": ["safari_current_tab", "safari_list_tabs", "safari_find_tabs", "safari_read_tab", "safari_focus_tab", "safari_inspect_tab", "safari_open_url", "safari_close_temp_tabs", "safari_fill_field", "safari_locate", "safari_highlight_page", "safari_seek_video", "safari_video_danmaku", "safari_history", "safari_pin_tab", "safari_topic", "web_search", "web_read", "deep_analysis"],
+  "builtinTools": false,
+  "globalExtensions": false,
+  "globalSkills": false,
+  "projectContextFiles": false,
+  "mcp": false,
+  "history": "private SafaPi session directory; browser history queried read-only on demand",
+  "writes": "typed draft-field filling, local read-only page overlays and pinning; automatic temporary-tab cleanup is unavailable (refusal-only endpoint); no submission or arbitrary script"
+}

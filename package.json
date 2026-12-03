@@ -1,0 +1,7 @@
+{
+  "name": "safapi-checks",
+  "private": true,
+  "type": "module",
+  "scripts": {"test": "node --test Tests/Browser/*.test.mjs"},
+  "devDependencies": {"jsdom": "26.1.0"}
+}
