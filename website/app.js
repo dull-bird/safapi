@@ -180,6 +180,7 @@
       footerReleases: 'Releases',
       footerChangelog: 'Changelog',
       footerSecurity: 'Security',
+      footerCredits: 'Acknowledgments',
       footerIssues: 'Issues'
     },
     zh: {
@@ -293,6 +294,7 @@
       footerReleases: '版本发布',
       footerChangelog: '更新日志',
       footerSecurity: '安全说明',
+      footerCredits: '参考与致谢',
       footerIssues: '问题反馈'
     }
   };

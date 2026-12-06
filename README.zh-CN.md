@@ -187,6 +187,28 @@ python3 scripts/check-renderer-assets.py
 python3 -m unittest discover -s Tests/Packaging -p 'test_*.py'
 ```
 
+---
+
+## 参考与致谢
+
+### 协议、开源参考与设计启发
+
+- [**A2UI (`a2ui-project/a2ui`)**](https://github.com/a2ui-project/a2ui)：Google 开源的声明式 Agent-to-User Interface（`v1.0`）协议规范，SafaPi 侧栏原生 SwiftUI 交互卡片据此构建。
+- [**vCaptions / `IndieKKY/bilibili-subtitle`**](https://github.com/IndieKKY/bilibili-subtitle) *（MIT 协议）*：vCaptions 的公开开源前身仓库（参考提交 `2b09b34483c98715eeed1f3d2fb60e85b87e99ac`），启发并适配了 SafaPi 的 B 站元数据 -> 分 P -> 字幕轨道 -> 时间轴读取流程（完整 MIT 声明见 [`Resources/third-party-notices.txt`](Resources/third-party-notices.txt)）。
+- [**Agent Client Protocol (`agentclientprotocol/agent-client-protocol`)**](https://github.com/agentclientprotocol/agent-client-protocol) 及适配器（[`claude-agent-acp`](https://github.com/agentclientprotocol/claude-agent-acp)、[`codex-acp`](https://github.com/agentclientprotocol/codex-acp)）：驱动 SafaPi 接入多家本机 CLI 的标准通信协议。
+- [**Model Context Protocol (`modelcontextprotocol/modelcontextprotocol`)**](https://github.com/modelcontextprotocol/modelcontextprotocol)：SafaPi `0600` 私有 Unix-socket Safari MCP 服务所遵循的工具调用契约。
+- [**Pi (`earendil-works/pi`)**](https://github.com/earendil-works/pi) *（原 `badlogic/pi-mono`）*：通过隔离 RPC 接入的极简本机 Agent 运行时（`@earendil-works/pi-coding-agent`）。
+- [**Kimi Code CLI (`MoonshotAI/kimi-code`)**](https://github.com/MoonshotAI/kimi-code)：支持接入的本机 ACP CLI 后端（`@moonshot-ai/kimi-code`）。
+- [**沉浸式翻译 (`immersive-translate/immersive-translate`)**](https://github.com/immersive-translate/immersive-translate)：网页段落级双语对照与原地替换翻译交互的体验启发来源（SafaPi 内完全基于纯本机 Agent CLI 独立实现）。
+
+### 内置开源库与测试工具
+
+- [**Marked (`markedjs/marked`)**](https://github.com/markedjs/marked) `18.2.0` *（MIT 协议）*：内置于 `Resources/Markdown/` 的离线 Markdown 词法解析器。
+- [**KaTeX (`KaTeX/KaTeX`)**](https://github.com/KaTeX/KaTeX) `0.19.1` *（MIT 协议）*：内置于 `Resources/Markdown/` 的离线公式渲染器与 20 套本地 WOFF2 字体。
+- [**jsdom (`jsdom/jsdom`)**](https://github.com/jsdom/jsdom) `26.1.0` *（MIT 协议）*：用于 `Tests/Browser/` 浏览器 DOM 测试的开源运行环境。
+
+完整上游许可声明与内置资源 SHA-256 校验记录请见 [`Resources/third-party-notices.txt`](Resources/third-party-notices.txt) 与 [`Resources/Markdown/README.md`](Resources/Markdown/README.md)。
+
 ## 开源协议
 
 [MIT License](LICENSE)

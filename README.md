@@ -199,6 +199,28 @@ python3 scripts/check-dmg.py dist/SafaPi-0.9.0-universal.dmg
 dist/SafaPi.app/Contents/MacOS/SafaPi --self-test
 ```
 
+---
+
+## References & Acknowledgments
+
+### Protocols, References & Inspirations
+
+- [**A2UI (`a2ui-project/a2ui`)**](https://github.com/a2ui-project/a2ui) — Google's open declarative Agent-to-User Interface (`v1.0`) specification behind SafaPi's native SwiftUI interactive cards.
+- [**vCaptions / `IndieKKY/bilibili-subtitle`**](https://github.com/IndieKKY/bilibili-subtitle) *(MIT)* — Public predecessor of vCaptions (reviewed commit `2b09b34483c98715eeed1f3d2fb60e85b87e99ac`) that informed and was adapted for SafaPi's Bilibili metadata -> part -> subtitle track -> timed caption flow (full notice in [`Resources/third-party-notices.txt`](Resources/third-party-notices.txt)).
+- [**Agent Client Protocol (`agentclientprotocol/agent-client-protocol`)**](https://github.com/agentclientprotocol/agent-client-protocol) & official adapters ([`claude-agent-acp`](https://github.com/agentclientprotocol/claude-agent-acp), [`codex-acp`](https://github.com/agentclientprotocol/codex-acp)) — Standard ACP protocol powering SafaPi's local CLI bridge.
+- [**Model Context Protocol (`modelcontextprotocol/modelcontextprotocol`)**](https://github.com/modelcontextprotocol/modelcontextprotocol) — JSON-RPC tool contract powering SafaPi's private `0600` Unix-socket Safari MCP server.
+- [**Pi (`earendil-works/pi`)**](https://github.com/earendil-works/pi) *(formerly `badlogic/pi-mono`)* — Minimalist local coding agent runtime (`@earendil-works/pi-coding-agent`) supported via isolated RPC.
+- [**Kimi Code CLI (`MoonshotAI/kimi-code`)**](https://github.com/MoonshotAI/kimi-code) — Supported local ACP CLI backend (`@moonshot-ai/kimi-code`).
+- [**Immersive Translate (`immersive-translate/immersive-translate`)**](https://github.com/immersive-translate/immersive-translate) — UX inspiration for paragraph-level bilingual and in-place webpage translation (independently implemented in SafaPi via pure local Agent CLI).
+
+### Bundled Open-Source Libraries & Test Tooling
+
+- [**Marked (`markedjs/marked`)**](https://github.com/markedjs/marked) `18.2.0` *(MIT)* — Offline Markdown lexer bundled in `Resources/Markdown/`.
+- [**KaTeX (`KaTeX/KaTeX`)**](https://github.com/KaTeX/KaTeX) `0.19.1` *(MIT)* — Offline TeX math renderer & 20 local WOFF2 fonts bundled in `Resources/Markdown/`.
+- [**jsdom (`jsdom/jsdom`)**](https://github.com/jsdom/jsdom) `26.1.0` *(MIT)* — Browser DOM test harness (`Tests/Browser/`).
+
+For complete upstream license notices and asset SHA-256 verification details, see [`Resources/third-party-notices.txt`](Resources/third-party-notices.txt) and [`Resources/Markdown/README.md`](Resources/Markdown/README.md).
+
 ## License
 
 [MIT](LICENSE)
