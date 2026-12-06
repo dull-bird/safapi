@@ -17,10 +17,6 @@
   <a href="SECURITY.md">安全边界</a>
 </p>
 
-<p align="center">
-  <img src="website/media/shot-immersive-translate.jpg" width="840" alt="SafaPi v0.9.0 贴合 Safari 的纯 Agent 沉浸式双语翻译实录">
-</p>
-
 ---
 
 ## 为什么做 SafaPi

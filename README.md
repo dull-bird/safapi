@@ -17,10 +17,6 @@
   <a href="SECURITY.md">Security</a>
 </p>
 
-<p align="center">
-  <img src="website/media/shot-immersive-translate.jpg" width="840" alt="SafaPi v0.9.0 Immersive Translate running natively beside Safari">
-</p>
-
 ---
 
 ## Why SafaPi
