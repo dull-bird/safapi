@@ -33,20 +33,68 @@
 
 ## Screenshots & Workflows
 
-1. **Pure Agent CLI Immersive Translate** *(hero image above)* — Click **Translate** in the sidebar header and choose **Bilingual Translate** or **Replace Original Text**. Viewport paragraphs stream first through a 3-worker warm ACP session pool using your local CLI (no DeepL/Google keys), matching your active chat model by default or using an explicit fast/cheap override.
-2. **Unfocused Selection Sync & Google A2UI v1.0** — Highlight text in Safari without switching focus and see it stage right away; launch native SwiftUI study quizzes or checklists without HTML hacks.
-3. **YouTube & Bilibili Chapters + Local Danmaku** — Clickable timestamp chapters, player seeking, caption inspection, and spoiler-free local Shadow DOM danmaku.
-4. **Safe Structured Form Drafting** — Inspects visible form fields before drafting text for human review; never submits, sends, pays, or touches sensitive fields.
-5. **Declarative JSON Site Packs & Settings** — 8 bundled packs active immediately alongside per-backend isolation and live EN/ZH switching.
+<table>
+  <thead>
+    <tr>
+      <th align="left" width="34%">Workflow &amp; How to Use</th>
+      <th align="left" width="66%">Live Screenshot</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td valign="top">
+        <strong>1. Pure Agent CLI Immersive Translate</strong><br><br>
+        Viewport paragraphs stream first through a 3-worker warm ACP session pool using your local CLI (zero DeepL or Google Translate keys), matching your active chat model by default or using an explicit fast/cheap override.<br><br>
+        <em>How to use:</em> Click <strong>Translate</strong> in the sidebar header and choose <strong>Bilingual Translate</strong> or <strong>Replace Original Text</strong> (or restore original anytime).
+      </td>
+      <td valign="top">
+        <img src="website/media/shot-immersive-translate.jpg" width="100%" alt="Pure Agent CLI Immersive Translate running natively beside Safari">
+      </td>
+    </tr>
+    <tr>
+      <td valign="top">
+        <strong>2. Unfocused Selection Sync &amp; Google A2UI v1.0</strong><br><br>
+        Highlight text in Safari without switching focus and see it stage immediately; launch native SwiftUI study quizzes, checklists, or comparison cards without HTML or script hacks.<br><br>
+        <em>How to use:</em> Select any passage in Safari, click a Site Pack pill (e.g. <strong>Study Card</strong>) or ask the assistant to build an interactive A2UI quiz via <code>safari_a2ui</code>.
+      </td>
+      <td valign="top">
+        <img src="website/media/shot-selection-a2ui.jpg" width="100%" alt="Instant unfocused selection sync and native Google A2UI quiz card">
+      </td>
+    </tr>
+    <tr>
+      <td valign="top">
+        <strong>3. YouTube &amp; Bilibili Chapters + Local Danmaku</strong><br><br>
+        Clickable timestamp chapters, direct player seeking, caption/transcript inspection, and spoiler-free local Shadow DOM danmaku rendered only on your Mac.<br><br>
+        <em>How to use:</em> Open a YouTube or Bilibili video, click <strong>Video Chapters</strong> or <strong>Danmaku</strong> presets, and click any returned timestamp to jump straight to that moment.
+      </td>
+      <td valign="top">
+        <img src="website/media/shot-youtube-chapters.jpg" width="100%" alt="Timestamped video chapters and local AI danmaku">
+      </td>
+    </tr>
+    <tr>
+      <td valign="top">
+        <strong>4. Safe Structured Form Drafting</strong><br><br>
+        Inspects visible form fields and existing values before drafting text for human review; never submits forms, clicks Send, initiates payments, or touches password/OTP fields.<br><br>
+        <em>How to use:</em> Open any form page and tell SafaPi what to draft into the visible fields, then review and submit manually in Safari.
+      </td>
+      <td valign="top">
+        <img src="website/media/shot-form-draft.jpg" width="100%" alt="Safe structured form drafting without submitting">
+      </td>
+    </tr>
+    <tr>
+      <td valign="top">
+        <strong>5. Declarative JSON Site Packs &amp; Settings</strong><br><br>
+        8 bundled JSON packs active out of the box alongside custom user packs, per-backend CLI runtime &amp; profile isolation, and live EN/ZH interface switching.<br><br>
+        <em>How to use:</em> Open Settings (gear icon) to inspect active packs under <code>~/Library/Application Support/SafariPi/SitePacks/</code>, configure CLIs, or switch UI language live.
+      </td>
+      <td valign="top">
+        <img src="website/media/shot-site-packs.jpg" width="100%" alt="Declarative JSON Site Packs (8/8 active) and native Settings">
+      </td>
+    </tr>
+  </tbody>
+</table>
 
-<p align="center">
-  <img src="website/media/shot-selection-a2ui.jpg" width="49%" alt="Instant unfocused selection sync and native Google A2UI quiz card">
-  <img src="website/media/shot-youtube-chapters.jpg" width="49%" alt="Timestamped video chapters and local AI danmaku">
-</p>
-<p align="center">
-  <img src="website/media/shot-form-draft.jpg" width="49%" alt="Safe structured form drafting without submitting">
-  <img src="website/media/shot-site-packs.jpg" width="49%" alt="Declarative JSON Site Packs (8/8 active) and native Settings">
-</p>
+---
 
 ## Google A2UI v1.0: How It Works & How to Use
 

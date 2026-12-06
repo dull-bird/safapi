@@ -33,20 +33,68 @@
 
 ## 实机截图与五大高频用法
 
-1. **纯 Agent CLI 沉浸式翻译** *（见顶部题图）*——点开侧栏右上角**翻译**菜单，选择**双语对照翻译**或**直接替换原文**。首屏可视区优先并发翻译，全程只调用你的本机 CLI（零外部翻译 Key），默认跟随当前对话模型，也可改选快速/省钱模型或**还原原文**。
-2. **无焦点划词同步 & Google A2UI v1.0 交互卡**——在 Safari 拖选文本无需切回侧栏即同步；Agent 直接用原生 SwiftUI 渲染测验、清单与引导表单，零内嵌网页脚本。
-3. **YouTube / B 站视频章节与纯本地弹幕**——自动梳理可点击跳转的时间轴章节、检查原文字幕，并叠加仅本机可见的 Shadow DOM 弹幕。
-4. **结构化安全填表草稿**——先探测可见输入字段与旧值再填入草稿供人工核对，密码、验证码、付款和提交按钮全部拦截。
-5. **声明式 JSON 站点包与双层隔离设置**——内置 8 套站点包开箱生效，支持按后端独立配置运行源、隔离环境与中英实时切换。
+<table>
+  <thead>
+    <tr>
+      <th align="left" width="34%">功能与使用方式</th>
+      <th align="left" width="66%">实机截图</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td valign="top">
+        <strong>1. 纯 Agent CLI 沉浸式翻译</strong><br><br>
+        首屏可视区优先，由 3 路预热 ACP 会话池并发翻译，全程仅调用你本机的 Agent CLI（零 DeepL / Google 额外密钥），默认跟随当前聊天模型，也可切换快速/省钱模型或一键还原。<br><br>
+        <em>使用方式：</em>点开侧栏右上角<strong>翻译</strong>菜单，选择<strong>双语对照翻译</strong>或<strong>直接替换原文</strong>。
+      </td>
+      <td valign="top">
+        <img src="website/media/shot-immersive-translate.jpg" width="100%" alt="SafaPi v0.9.0 贴合 Safari 的纯 Agent 沉浸式双语翻译实录">
+      </td>
+    </tr>
+    <tr>
+      <td valign="top">
+        <strong>2. 无焦点划词同步 &amp; Google A2UI v1.0 交互卡</strong><br><br>
+        在 Safari 中拖选正文无需切回侧栏焦点即自动同步；Agent 通过原生 SwiftUI 渲染测验、清单或对比卡，零 HTML 与脚本注入。<br><br>
+        <em>使用方式：</em>直接在网页拖选片段，点击输入框上方的站点包快捷按钮（如<strong>精读笔记卡</strong>），或提问让 Agent 调用 <code>safari_a2ui</code> 生成交互卡片。
+      </td>
+      <td valign="top">
+        <img src="website/media/shot-selection-a2ui.jpg" width="100%" alt="无焦点网页划词即时同步与 Google A2UI 原生学习卡片">
+      </td>
+    </tr>
+    <tr>
+      <td valign="top">
+        <strong>3. YouTube / B 站视频章节与纯本地弹幕</strong><br><br>
+        自动梳理可点击跳转的时间轴章节、读取原文字幕，并在播放器上叠加仅本机可见的 Shadow DOM 弹幕。<br><br>
+        <em>使用方式：</em>打开 YouTube 或 Bilibili 视频，点击视频章节或弹幕快捷指令，点击返回结果中的时间点即可直接跳转播放进度。
+      </td>
+      <td valign="top">
+        <img src="website/media/shot-youtube-chapters.jpg" width="100%" alt="YouTube / B 站时间轴章节要点与本机只读 AI 弹幕">
+      </td>
+    </tr>
+    <tr>
+      <td valign="top">
+        <strong>4. 结构化安全填表草稿</strong><br><br>
+        先读取可见输入字段与已有值再写入草稿供人工核对，绝不自动点击提交/发送、绝不触碰支付、密码、验证码或敏感字段。<br><br>
+        <em>使用方式：</em>在表单页面描述你想填写的内容，待侧栏写入草稿并在 Safari 页面确认无误后手动提交。
+      </td>
+      <td valign="top">
+        <img src="website/media/shot-form-draft.jpg" width="100%" alt="安全结构化表单草稿填写，绝不自动提交">
+      </td>
+    </tr>
+    <tr>
+      <td valign="top">
+        <strong>5. 声明式 JSON 站点包与双层隔离设置</strong><br><br>
+        内置 8 套站点包开箱生效，支持自定义扩展包、各后端独立 CLI 运行源与配置隔离，以及简体中文 / English 实时切换。<br><br>
+        <em>使用方式：</em>点击侧栏设置按钮（齿轮图标），查看 <code>~/Library/Application Support/SafariPi/SitePacks/</code> 站点包、切换 CLI 来源或实时修改界面语言。
+      </td>
+      <td valign="top">
+        <img src="website/media/shot-site-packs.jpg" width="100%" alt="声明式 JSON 站点包（8/8 生效）与原生设置界面">
+      </td>
+    </tr>
+  </tbody>
+</table>
 
-<p align="center">
-  <img src="website/media/shot-selection-a2ui.jpg" width="49%" alt="无焦点网页划词即时同步与 Google A2UI 原生学习卡片">
-  <img src="website/media/shot-youtube-chapters.jpg" width="49%" alt="YouTube / B 站时间轴章节要点与本机只读 AI 弹幕">
-</p>
-<p align="center">
-  <img src="website/media/shot-form-draft.jpg" width="49%" alt="安全结构化表单草稿填写，绝不自动提交">
-  <img src="website/media/shot-site-packs.jpg" width="49%" alt="声明式 JSON 站点包（8/8 生效）与原生设置界面">
-</p>
+---
 
 ## Google A2UI v1.0：原理与使用方式
 
