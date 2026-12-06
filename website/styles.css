@@ -593,6 +593,47 @@ html[data-theme="light"] .cmd-panel {
   white-space: nowrap;
 }
 
+.frame-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.voice-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  gap: 2px;
+}
+
+.voice-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: "SF Mono", ui-monospace, "JetBrains Mono", Menlo, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 4px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.voice-btn:hover {
+  color: var(--text);
+}
+
+.voice-btn.active {
+  background: var(--accent-glow);
+  color: var(--accent);
+}
+
 .frame-badge {
   font-size: 11px;
   color: var(--text-subtle);

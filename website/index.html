@@ -163,13 +163,22 @@
             <div class="traffic-lights" aria-hidden="true">
               <span class="tl"></span><span class="tl"></span><span class="tl"></span>
             </div>
-            <span class="frame-title" data-i18n="videoBarTitle">SafaPi v0.9.0 — 90s Launch Film (720p H.264)</span>
-            <span class="frame-badge">01:29</span>
+            <span class="frame-title" data-i18n="videoBarTitle">SafaPi v0.9.0 — 90s Launch Film (EN / 中文 Audio)</span>
+            <div class="frame-right">
+              <div class="voice-switch" role="group" aria-label="Audio track and subtitles language">
+                <button class="voice-btn active" type="button" data-voice="en" id="voice-en" aria-pressed="true">EN</button>
+                <button class="voice-btn" type="button" data-voice="zh" id="voice-zh" aria-pressed="false">中文</button>
+              </div>
+              <span class="frame-badge">01:29</span>
+            </div>
           </div>
           <div class="video-shell">
             <video id="launch-video" controls playsinline preload="metadata" poster="demo-poster.jpg">
               <source src="media/demo-reel.mp4" type="video/mp4">
+              <track kind="subtitles" srclang="en" label="English" src="media/demo-en.vtt">
+              <track kind="subtitles" srclang="zh" label="简体中文" src="media/demo-zh.vtt">
             </video>
+            <audio id="launch-voice-zh" preload="none" src="media/demo-voice-zh.m4a"></audio>
           </div>
         </div>
 

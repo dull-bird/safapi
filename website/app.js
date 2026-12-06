@@ -96,7 +96,7 @@
       showcaseKicker: '00 / LIVE PRODUCT SHOWCASE',
       showcaseTitle: 'Real Safari split-screen footage & Retina captures.',
       showcaseSub: 'Every clip and screenshot below was recorded from SafaPi v0.9.0 running natively beside Apple Safari on macOS.',
-      videoBarTitle: 'SafaPi v0.9.0 — 90s Launch Film (720p H.264)',
+      videoBarTitle: 'SafaPi v0.9.0 — 90s Launch Film (EN / 中文 Audio)',
       shotTabTranslate: 'Immersive Translate',
       shotTabSelection: 'Selection & A2UI',
       shotTabVideo: 'Video Chapters',
@@ -210,7 +210,7 @@
       showcaseKicker: '00 / 实录演示',
       showcaseTitle: '真实 Safari 分屏录屏与 Retina 高清截图。',
       showcaseSub: '以下演示视频与五组截图均由 SafaPi v0.9.0 与苹果原生 Safari 实机并排运行录制。',
-      videoBarTitle: 'SafaPi v0.9.0 — 90 秒官方发布短片 (720p H.264)',
+      videoBarTitle: 'SafaPi v0.9.0 — 90 秒核心演示（中英双音轨）',
       shotTabTranslate: '沉浸式翻译',
       shotTabSelection: '选区与 A2UI',
       shotTabVideo: '视频章节',
@@ -303,7 +303,9 @@
     theme: document.documentElement.getAttribute('data-theme') || 'dark',
     lang: 'en',
     cmdMode: 'xattr',
-    shotIndex: 0
+    shotIndex: 0,
+    voice: 'en',
+    voiceManual: false
   };
 
   function el(id) {
@@ -358,6 +360,171 @@
 
     renderCommandMode(state.cmdMode);
     renderShot(state.shotIndex);
+    if (!state.voiceManual) {
+      applyVideoVoice(state.lang === 'zh' ? 'zh' : 'en', false);
+    }
+  }
+
+  function hasNativeDualAudioTracks(video) {
+    return Boolean(video && video.audioTracks && video.audioTracks.length >= 2);
+  }
+
+  function applyVideoVoice(voice, isManual) {
+    var targetVoice = voice === 'zh' ? 'zh' : 'en';
+    state.voice = targetVoice;
+    if (isManual) {
+      state.voiceManual = true;
+    }
+
+    document.querySelectorAll('.voice-btn[data-voice]').forEach(function (btn) {
+      var active = btn.getAttribute('data-voice') === targetVoice;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+
+    var video = el('launch-video');
+    var zhAudio = el('launch-voice-zh');
+    if (!video) return;
+
+    if (video.textTracks && video.textTracks.length > 0) {
+      for (var tIdx = 0; tIdx < video.textTracks.length; tIdx += 1) {
+        var track = video.textTracks[tIdx];
+        var trackLang = (track.language || '').toLowerCase();
+        track.mode = trackLang.indexOf(targetVoice) === 0 ? 'showing' : 'disabled';
+      }
+    }
+
+    if (hasNativeDualAudioTracks(video)) {
+      if (zhAudio && !zhAudio.paused) {
+        zhAudio.pause();
+      }
+      video.muted = false;
+      var matchedIndex = -1;
+      for (var i = 0; i < video.audioTracks.length; i += 1) {
+        var langCode = (video.audioTracks[i].language || '').toLowerCase();
+        var isZhTrack = langCode.indexOf('zh') === 0 || langCode.indexOf('cmn') === 0;
+        var isEnTrack = langCode.indexOf('en') === 0;
+        if ((targetVoice === 'zh' && isZhTrack) || (targetVoice === 'en' && isEnTrack)) {
+          matchedIndex = i;
+          break;
+        }
+      }
+      if (matchedIndex === -1) {
+        matchedIndex = targetVoice === 'zh' ? Math.min(1, video.audioTracks.length - 1) : 0;
+      }
+      for (var j = 0; j < video.audioTracks.length; j += 1) {
+        video.audioTracks[j].enabled = j === matchedIndex;
+      }
+      return;
+    }
+
+    if (!zhAudio) return;
+    if (targetVoice === 'zh') {
+      video.muted = true;
+      zhAudio.volume = video.volume;
+      zhAudio.playbackRate = video.playbackRate;
+      try {
+        if (Math.abs((zhAudio.currentTime || 0) - video.currentTime) > 0.18) {
+          zhAudio.currentTime = video.currentTime;
+        }
+      } catch (e) {}
+      if (!video.paused && !video.ended) {
+        zhAudio.play().catch(function () {});
+      }
+    } else {
+      zhAudio.pause();
+      video.muted = false;
+    }
+  }
+
+  function setupVideoAudioSync() {
+    var video = el('launch-video');
+    var zhAudio = el('launch-voice-zh');
+    if (!video) return;
+
+    function usingFallbackZh() {
+      return Boolean(zhAudio && state.voice === 'zh' && !hasNativeDualAudioTracks(video));
+    }
+
+    function syncTimeIfReady() {
+      if (!zhAudio) return;
+      try {
+        if (Math.abs((zhAudio.currentTime || 0) - video.currentTime) > 0.18) {
+          zhAudio.currentTime = video.currentTime;
+        }
+      } catch (e) {}
+    }
+
+    video.addEventListener('loadedmetadata', function () {
+      applyVideoVoice(state.voice, false);
+    });
+
+    video.addEventListener('play', function () {
+      if (!usingFallbackZh()) return;
+      zhAudio.playbackRate = video.playbackRate;
+      zhAudio.volume = video.volume;
+      syncTimeIfReady();
+      zhAudio.play().catch(function () {});
+    });
+
+    video.addEventListener('playing', function () {
+      if (!usingFallbackZh()) return;
+      zhAudio.playbackRate = video.playbackRate;
+      syncTimeIfReady();
+      if (zhAudio.paused) {
+        zhAudio.play().catch(function () {});
+      }
+    });
+
+    video.addEventListener('pause', function () {
+      if (zhAudio && !zhAudio.paused) zhAudio.pause();
+    });
+
+    video.addEventListener('waiting', function () {
+      if (zhAudio && !zhAudio.paused) zhAudio.pause();
+    });
+
+    video.addEventListener('ended', function () {
+      if (zhAudio && !zhAudio.paused) zhAudio.pause();
+    });
+
+    video.addEventListener('seeking', function () {
+      if (!usingFallbackZh()) return;
+      syncTimeIfReady();
+    });
+
+    video.addEventListener('seeked', function () {
+      if (!usingFallbackZh()) return;
+      syncTimeIfReady();
+      if (!video.paused && zhAudio.paused) {
+        zhAudio.play().catch(function () {});
+      }
+    });
+
+    video.addEventListener('ratechange', function () {
+      if (!usingFallbackZh()) return;
+      zhAudio.playbackRate = video.playbackRate;
+    });
+
+    video.addEventListener('volumechange', function () {
+      if (!usingFallbackZh()) return;
+      zhAudio.volume = video.volume;
+    });
+
+    video.addEventListener('timeupdate', function () {
+      if (!usingFallbackZh() || video.paused || zhAudio.paused) return;
+      if (Math.abs((zhAudio.currentTime || 0) - video.currentTime) > 0.25) {
+        try {
+          zhAudio.currentTime = video.currentTime;
+        } catch (e) {}
+      }
+    });
+
+    document.querySelectorAll('.voice-btn[data-voice]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        applyVideoVoice(btn.getAttribute('data-voice'), true);
+      });
+    });
   }
 
   function renderCommandMode(mode) {
@@ -445,6 +612,7 @@
     } catch (e) {}
 
     applyTheme(savedTheme || 'dark');
+    setupVideoAudioSync();
     applyLanguage(savedLang === 'zh' ? 'zh' : 'en');
 
     var themeBtn = el('theme-toggle');
