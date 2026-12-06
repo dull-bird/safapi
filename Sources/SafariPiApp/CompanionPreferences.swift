@@ -154,6 +154,11 @@ final class CompanionPreferences {
         set { defaults.set(newValue, forKey: "SafariPi.autoPageContext") }
     }
 
+    var agentPermissionMode: AgentPermissionMode {
+        get { AgentPermissionMode.from(raw: defaults.string(forKey: "SafaPi.agentPermissionMode")) }
+        set { defaults.set(newValue.rawValue, forKey: "SafaPi.agentPermissionMode") }
+    }
+
     var chatFontSize: Double {
         get { ChatTypography.clamp(defaults.object(forKey: "SafaPi.chatFontSize") as? Double ?? ChatTypography.defaultSize) }
         set { defaults.set(ChatTypography.clamp(newValue), forKey: "SafaPi.chatFontSize") }

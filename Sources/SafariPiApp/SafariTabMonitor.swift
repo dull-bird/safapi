@@ -28,6 +28,7 @@ final class SafariTabMonitor: ObservableObject {
     }
     @Published var allowDraftFilling: Bool { didSet { preferences.allowDraftFilling = allowDraftFilling } }
     @Published var allowBrowserHistory: Bool { didSet { preferences.allowBrowserHistory = allowBrowserHistory } }
+    @Published var permissionMode: AgentPermissionMode { didSet { preferences.agentPermissionMode = permissionMode } }
     private var videoObservationBlocked = false
     private var operationGeneration = 0
     private var operationsPaused = false
@@ -184,6 +185,7 @@ final class SafariTabMonitor: ObservableObject {
         self.autoPageContext = preferences.autoPageContext
         self.allowDraftFilling = preferences.allowDraftFilling
         self.allowBrowserHistory = preferences.allowBrowserHistory
+        self.permissionMode = preferences.agentPermissionMode
         self.extensionBridge.onSnapshotChanged = { [weak self] _ in
             guard let self else { return }
             self.syncWorkspaceWithCurrentTabs()
@@ -812,6 +814,7 @@ final class SafariTabMonitor: ObservableObject {
         if lang == .en {
             awareness += "\n[SafaPi UI Language: English — respond in clear natural English by default unless the user writes in or requests another language. Format draft checklists, summaries, and interactive card labels in natural English without exposing internal protocol names like A2UI.]"
         }
+        awareness += "\n" + permissionMode.promptAwarenessLine(language: lang)
         return (attachments, awareness)
     }
 
@@ -896,6 +899,7 @@ final class SafariTabMonitor: ObservableObject {
             }
             if action == "clear" {
                 let data = try await bridge.pageOperation(tab: tab, request: ["operation": "highlights_clear"])
+                companion.recordExternalHighlightsCount(0, tabID: tab.id)
                 pageStatus = L10n.t("已清除页面重点高亮", "Cleared page highlights", lang)
                 return ["ok": true, "data": data]
             }
@@ -937,9 +941,193 @@ final class SafariTabMonitor: ObservableObject {
                 "lang": lang.rawValue
             ])
             let count = data["applied"] as? Int ?? 0
+            companion.recordExternalHighlightsCount(count, tabID: tab.id)
             pageStatus = count > 0
                 ? L10n.t("已在网页标出 \(count) 处重点", "Highlighted \(count) passages on page", lang)
                 : L10n.t("原文未匹配，未添加高亮", "No passage match; highlights not added", lang)
+            return ["ok": true, "data": data]
+        } catch { return ["ok": false, "error": error.localizedDescription] }
+    }
+
+    private func performNavigateTabAction(args: [String: Any], generation: Int) async -> [String: Any] {
+        let lang = preferences.resolvedLanguage
+        do {
+            await refreshNow(force: true)
+            guard !operationsPaused && generation == operationGeneration else {
+                throw SafariContextError.executionFailed("操作已停止，未跳转页面")
+            }
+            if let lastError { throw lastError }
+            let action = args["action"] as? String ?? "goto"
+            let tab = (args["tabId"] as? String).flatMap { registry.tab(id: $0) } ?? registry.activeTab
+            guard let tab else { throw SafariContextError.executionFailed("当前没有活动的 Safari 标签页") }
+            guard workspace.contextTabs(registry).contains(where: { $0.id == tab.id }) else {
+                throw SafariContextError.executionFailed("不能操作其他主题的标签页")
+            }
+            let waitMs = min(3000, max(0, (args["waitMs"] as? Int) ?? (args["waitMs"] as? NSNumber)?.intValue ?? 800))
+            var navigatedURL = tab.url
+            var navigatedTitle = tab.title
+            if action == "goto" {
+                guard let rawURL = args["url"] as? String,
+                      SafariBrowserPolicy.publicWebURL(rawURL) != nil else {
+                    throw SafariContextError.executionFailed("仅允许跳转到公开 HTTP/HTTPS 网页")
+                }
+                let updated = try await bridge.navigateTab(
+                    windowId: tab.windowId,
+                    tabIndex: tab.tabIndex,
+                    url: rawURL,
+                    expectedURL: tab.url
+                )
+                navigatedURL = updated.url
+                navigatedTitle = updated.title
+            } else if ["back", "forward", "reload"].contains(action) {
+                let docID: String
+                if let cached = inspectedPages[tab.id], cached["url"] as? String == tab.url,
+                   let id = cached["documentId"] as? String, !id.isEmpty {
+                    docID = id
+                } else if companion.currentPageTabID == tab.id,
+                          companion.snapshot["url"] as? String == tab.url,
+                          let id = companion.snapshot["documentId"] as? String, !id.isEmpty {
+                    docID = id
+                } else {
+                    let fresh = try await inspectTab(tabId: tab.id, reason: "history navigation")
+                    guard let id = fresh["documentId"] as? String, !id.isEmpty else {
+                        throw SafariContextError.executionFailed("无法读取页面文档编号，请重试")
+                    }
+                    docID = id
+                }
+                _ = try await bridge.pageOperation(tab: tab, request: [
+                    "operation": "history_nav",
+                    "url": tab.url,
+                    "documentId": docID,
+                    "action": action
+                ])
+            } else {
+                throw SafariContextError.executionFailed("不支持的跳转动作：\(action)")
+            }
+            inspectedPages.removeValue(forKey: tab.id)
+            if waitMs > 0 { try? await Task.sleep(for: .milliseconds(waitMs)) }
+            await refreshNow(force: true)
+            let finalTab = registry.tab(id: tab.id)
+            let finalURL = finalTab?.url ?? navigatedURL
+            let finalTitle = finalTab?.title ?? navigatedTitle
+            pageStatus = L10n.t(
+                "已跳转标签：\(String(finalTitle.prefix(28)))",
+                "Navigated tab: \(String(finalTitle.prefix(28)))",
+                lang
+            )
+            return [
+                "ok": true,
+                "data": [
+                    "navigated": true,
+                    "action": action,
+                    "url": finalURL,
+                    "title": finalTitle,
+                    "tabId": tab.id
+                ]
+            ]
+        } catch { return ["ok": false, "error": error.localizedDescription] }
+    }
+
+    private func performClickElementAction(args: [String: Any], generation: Int) async -> [String: Any] {
+        let lang = preferences.resolvedLanguage
+        do {
+            await refreshNow(force: true)
+            guard !operationsPaused && generation == operationGeneration else {
+                throw SafariContextError.executionFailed("操作已停止，未点击页面控件")
+            }
+            if let lastError { throw lastError }
+            guard let tabId = args["tabId"] as? String, let tab = registry.tab(id: tabId),
+                  let page = inspectedPages[tabId],
+                  let documentId = args["documentId"] as? String,
+                  documentId == page["documentId"] as? String,
+                  tab.url == page["url"] as? String,
+                  let elementId = args["elementId"] as? String else {
+                throw SafariContextError.executionFailed("缺少有效页面检查，请先 safari_inspect_tab")
+            }
+            guard workspace.contextTabs(registry).contains(where: { $0.id == tab.id }) else {
+                throw SafariContextError.executionFailed("不能操作其他主题的页面")
+            }
+            guard let item = (page["interactive"] as? [[String: Any]])?.first(where: { $0["elementId"] as? String == elementId }) else {
+                throw SafariContextError.executionFailed("目标控件未在最新检查结果中，请先 safari_inspect_tab")
+            }
+            if (item["hazard"] as? Bool) == true {
+                throw SafariContextError.executionFailed("已拦截高风险按钮（支付、删除、发送或提交），请人工点击")
+            }
+            var request: [String: Any] = [
+                "operation": "click",
+                "documentId": documentId,
+                "url": tab.url,
+                "elementId": elementId
+            ]
+            if let expected = (args["expectedText"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !expected.isEmpty {
+                request["expectedText"] = String(expected.prefix(120))
+            }
+            let data = try await bridge.pageOperation(tab: tab, request: request)
+            inspectedPages.removeValue(forKey: tabId)
+            let waitMs = min(3000, max(0, (args["waitMs"] as? Int) ?? (args["waitMs"] as? NSNumber)?.intValue ?? 600))
+            if waitMs > 0 { try? await Task.sleep(for: .milliseconds(waitMs)) }
+            await refreshNow(force: true)
+            let afterTab = registry.tab(id: tab.id)
+            let urlBefore = tab.url
+            let urlAfter = afterTab?.url ?? (data["url"] as? String ?? tab.url)
+            let titleAfter = afterTab?.title ?? tab.title
+            let clickedLabel = (data["label"] as? String) ?? (item["text"] as? String ?? "")
+            pageStatus = L10n.t(
+                "已点击「\(String(clickedLabel.prefix(24)))」",
+                "Clicked '\(String(clickedLabel.prefix(24)))'",
+                lang
+            )
+            return [
+                "ok": true,
+                "data": [
+                    "clicked": true,
+                    "label": clickedLabel,
+                    "urlBefore": urlBefore,
+                    "urlAfter": urlAfter,
+                    "titleAfter": titleAfter,
+                    "navigated": urlAfter != urlBefore
+                ]
+            ]
+        } catch { return ["ok": false, "error": error.localizedDescription] }
+    }
+
+    private func performScrollPageAction(args: [String: Any], generation: Int) async -> [String: Any] {
+        let lang = preferences.resolvedLanguage
+        do {
+            await refreshNow(force: true)
+            guard !operationsPaused && generation == operationGeneration else {
+                throw SafariContextError.executionFailed("操作已停止，未滚动页面")
+            }
+            if let lastError { throw lastError }
+            guard let tabId = args["tabId"] as? String, let tab = registry.tab(id: tabId),
+                  let documentId = args["documentId"] as? String else {
+                throw SafariContextError.executionFailed("缺少有效标签或文档编号，请先 safari_inspect_tab")
+            }
+            let inspected = inspectedPages[tabId]
+            let matchesInspected = inspected?["documentId"] as? String == documentId && inspected?["url"] as? String == tab.url
+            let matchesCompanion = companion.currentPageTabID == tab.id
+                && companion.snapshot["documentId"] as? String == documentId
+                && companion.snapshot["url"] as? String == tab.url
+            guard matchesInspected || matchesCompanion else {
+                throw SafariContextError.executionFailed("页面已变化或尚未检查，请先 safari_inspect_tab")
+            }
+            guard workspace.contextTabs(registry).contains(where: { $0.id == tab.id }) else {
+                throw SafariContextError.executionFailed("不能操作其他主题的页面")
+            }
+            var request: [String: Any] = [
+                "operation": "scroll",
+                "documentId": documentId,
+                "url": tab.url
+            ]
+            if let dir = args["direction"] as? String { request["direction"] = dir }
+            if let amt = (args["amount"] as? Double) ?? (args["amount"] as? NSNumber)?.doubleValue {
+                request["amount"] = min(3.0, max(0.2, amt))
+            }
+            if let eid = args["elementId"] as? String, !eid.isEmpty {
+                request["elementId"] = eid
+            }
+            let data = try await bridge.pageOperation(tab: tab, request: request)
+            pageStatus = L10n.t("已滚动页面查看内容", "Scrolled webpage", lang)
             return ["ok": true, "data": data]
         } catch { return ["ok": false, "error": error.localizedDescription] }
     }
@@ -1030,6 +1218,14 @@ final class SafariTabMonitor: ObservableObject {
         if operationsPaused && operation != "ping" {
             return ["ok": false, "error": "用户已停止网页操作"]
         }
+        guard permissionMode.allows(operation: operation) else {
+            return [
+                "ok": false,
+                "error": permissionMode.denialMessage(for: operation, language: preferences.resolvedLanguage),
+                "currentMode": permissionMode.rawValue,
+                "requiredMode": AgentPermissionMode.requiredMode(for: operation).rawValue
+            ]
+        }
         switch operation {
         case "inspect_tab":
             do {
@@ -1040,6 +1236,12 @@ final class SafariTabMonitor: ObservableObject {
             return await performPageAction(operation, args: args, requiresLiveContext: true)
         case "highlight_page":
             return await performHighlightAction(args: args, generation: generation)
+        case "navigate_tab":
+            return await performNavigateTabAction(args: args, generation: generation)
+        case "click_element":
+            return await performClickElementAction(args: args, generation: generation)
+        case "scroll_page":
+            return await performScrollPageAction(args: args, generation: generation)
         case "video_danmaku":
             return await performVideoDanmakuAction(args: args, generation: generation)
         case "open_url":

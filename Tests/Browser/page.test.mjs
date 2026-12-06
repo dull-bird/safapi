@@ -69,3 +69,79 @@ test('video observes accessible captions and seeks only valid inspected media',(
   assert.equal(run({operation:'observe_video'}).liveCaptions,'当前学习字幕');
   v.remove();assert.throws(()=>run(req),/移除/);
 });
+
+test('inspect exposes table rows, interactive controls, and safe click/scroll/history_nav gates', () => {
+  const dom = new JSDOM(`
+    <title>Billing Console</title>
+    <nav>
+      <button id="menu-bill" role="menuitem">费用明细</button>
+      <button id="pay-now" type="button">立即支付</button>
+      <button id="delete-inst" type="button">删除实例</button>
+    </nav>
+    <main>
+      <form role="search"><button id="search-btn" type="submit">查询</button></form>
+      <form id="order-form"><button id="order-submit" type="submit">确认提交</button></form>
+      <table><tbody>
+        <tr id="row-1"><td>2026-12-01</td><td>Ark Model API</td><td>¥12.40</td></tr>
+      </tbody></table>
+    </main>
+  `, { url: 'https://console.example.com/billing', runScripts: 'outside-only' });
+  const w = dom.window;
+  Object.defineProperty(w.HTMLElement.prototype, 'innerText', { get() { return this.textContent; }, configurable: true });
+  w.HTMLElement.prototype.getClientRects = function () { return this.hidden ? [] : [{ width: 100, height: 24 }]; };
+  w.HTMLElement.prototype.scrollIntoView = function () { this.scrolled = true; };
+  w.scrollBy = ({ top }) => { w.scrollY = (w.scrollY || 0) + top; };
+  w.scrollTo = ({ top }) => { w.scrollY = top; };
+  let scrolledContainer = null;
+  const run = req => JSON.parse(w.eval(`(${source})(${JSON.stringify(req)})`));
+
+  const p = run({ operation: 'inspect' });
+  assert.ok(p.blocks.some(b => b.text.includes('2026-12-01 | Ark Model API | ¥12.40')));
+  assert.equal(p.blocks.filter(b => b.text === 'Ark Model API').length, 0);
+  const billBtn = p.interactive.find(i => i.text === '费用明细');
+  const queryBtn = p.interactive.find(i => i.text === '查询');
+  const payBtn = p.interactive.find(i => i.text === '立即支付');
+  const delBtn = p.interactive.find(i => i.text === '删除实例');
+  const submitBtn = p.interactive.find(i => i.text === '确认提交');
+  assert.equal(billBtn?.hazard, false);
+  assert.equal(queryBtn?.hazard, false);
+  assert.equal(payBtn?.hazard, true);
+  assert.equal(delBtn?.hazard, true);
+  assert.equal(submitBtn?.hazard, true);
+  assert.equal(typeof p.scroll.viewportHeight, 'number');
+
+  let clickedCount = 0;
+  w.document.querySelector('#menu-bill').addEventListener('click', () => clickedCount++);
+  w.document.querySelector('#search-btn').addEventListener('click', ev => { ev.preventDefault(); clickedCount++; });
+  assert.equal(run({ operation: 'click', url: p.url, documentId: p.documentId, elementId: billBtn.elementId, expectedText: '费用明细' }).clicked, true);
+  assert.equal(run({ operation: 'click', url: p.url, documentId: p.documentId, elementId: queryBtn.elementId }).clicked, true);
+  assert.equal(clickedCount, 2);
+
+  assert.throws(() => run({ operation: 'click', url: p.url, documentId: p.documentId, elementId: payBtn.elementId }), /高风险按钮/);
+  assert.throws(() => run({ operation: 'click', url: p.url, documentId: p.documentId, elementId: delBtn.elementId }), /高风险按钮/);
+  assert.throws(() => run({ operation: 'click', url: p.url, documentId: p.documentId, elementId: submitBtn.elementId }), /高风险按钮/);
+
+  // Scroll an inner element into view + document scroll
+  const rowScroll = run({ operation: 'scroll', url: p.url, documentId: p.documentId, elementId: p.blocks[0].elementId });
+  assert.equal(rowScroll.scrolled, true);
+  assert.equal(w.document.querySelector('#row-1').scrolled, true);
+
+  // Inner scrollable SPA container
+  const scroller = w.document.createElement('div');
+  scroller.className = 'console-table-body';
+  scroller.style.overflowY = 'auto';
+  Object.defineProperty(scroller, 'clientHeight', { value: 400 });
+  Object.defineProperty(scroller, 'scrollHeight', { value: 1200 });
+  Object.defineProperty(scroller, 'clientWidth', { value: 900 });
+  scroller.getBoundingClientRect = () => ({ width: 900, height: 400 });
+  w.document.querySelector('main').appendChild(scroller);
+  scrolledContainer = run({ operation: 'scroll', url: p.url, documentId: p.documentId, direction: 'down', amount: 1.0 });
+  assert.equal(scrolledContainer.scrolled, true);
+  assert.equal(scrolledContainer.scrollY, 400);
+
+  let histDir = '';
+  w.history.back = () => { histDir = 'back'; };
+  w.history.forward = () => { histDir = 'forward'; };
+  assert.equal(run({ operation: 'history_nav', url: p.url, documentId: p.documentId, action: 'back' }).navigated, true);
+  assert.equal(histDir, 'back');
+});

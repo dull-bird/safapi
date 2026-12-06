@@ -660,6 +660,11 @@ extension AppleEventsSafariBridge: ReadingObservationBridge {}
         guard let tab = currentTab else { return }
         _ = try? await bridge.pageOperation(tab: tab, request: ["operation": "highlights_clear"])
     }
+
+    func recordExternalHighlightsCount(_ count: Int, tabID: String?) {
+        guard tabID == nil || tabID == currentPageTabID else { return }
+        activeHighlightsCount = max(0, count)
+    }
     func sendLocalDanmaku(text: String, style: String = "insight", mode: String = "scroll") async -> Bool {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty, videoActivated, let tab = currentTab, allowsVideoPreparation(tab.url),

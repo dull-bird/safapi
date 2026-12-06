@@ -1831,19 +1831,100 @@
     const liveCaptions = [...document.querySelectorAll('.bili-subtitle-x-subtitle-panel-text,.bpx-player-subtitle-panel-text,.ytp-caption-segment')].filter(visible).map(text).join('\n').slice(0, 4000);
     return JSON.stringify({url: location.href, documentId: state.documentId, videos, liveCaptions});
   }
+  const sensitiveForClick = el => /password|hidden|file/i.test(el.getAttribute('type') || '') ||
+    /password|passwd|credit|card.?number|cvc|cvv|one.?time|otp|验证码|密码|银行卡/i.test([el.name, el.id, el.autocomplete, el.getAttribute('aria-label')].join(' '));
+  const controlLabel = el => String(
+    el.getAttribute('aria-label')
+    || text(el)
+    || el.getAttribute('title')
+    || (el.tagName === 'INPUT' ? el.value : '')
+    || ''
+  ).replace(/\s+/g, ' ').trim();
+  const isClickable = el => el.matches('a[href],button,input[type="button"],input[type="submit"],[role="button"],[role="link"],[role="tab"],[role="menuitem"],[role="treeitem"],[role="option"],summary');
+  const isDangerousAction = (el, rawLabel) => {
+    const label = String(rawLabel || controlLabel(el)).trim();
+    const safeSearchButton = /^(search|filter|query|find|apply|reset|go|搜索|查询|筛选|查找|重置|应用)$/i;
+    const isExplicitSubmit = (el.tagName === 'INPUT' && (el.getAttribute('type') || '').toLowerCase() === 'submit')
+      || (el.getAttribute('type') || '').toLowerCase() === 'submit'
+      || (el.tagName === 'BUTTON' && el.closest('form') && !el.hasAttribute('type'));
+    if (isExplicitSubmit && !el.closest('[role="search"]') && !safeSearchButton.test(label)) {
+      return true;
+    }
+    const checkText = (label + ' ' + (el.getAttribute('name') || '') + ' ' + (el.getAttribute('data-action') || '')).trim();
+    return /\b(pay|checkout|purchase|buy\s+now|place\s+order|confirm\s+order|recharge|top\s+up|subscribe|upgrade\s+plan|delete|destroy|terminate|release\s+instance|drop|wipe|revoke|close\s+account|send\s+email|send\s+message|publish|post\s+comment)\b/i.test(checkText)
+      || /(支付|付款|立即支付|确认支付|下单|购买|充值|续费|开通并支付|提交订单|注销|删除|销毁|释放实例|退订|清空|重置密钥|发送邮件|立即发送|确认提交|发布)/.test(checkText);
+  };
+  const scrollSummary = targetEl => {
+    const docEl = document.scrollingElement || document.documentElement || document.body;
+    const winVh = window.innerHeight || document.documentElement?.clientHeight || 800;
+    const winSh = Math.max(docEl?.scrollHeight || 0, document.body?.scrollHeight || 0);
+    const useContainer = targetEl && targetEl !== docEl && targetEl !== document.body;
+    const y = Math.round(useContainer ? (targetEl.scrollTop || 0) : (window.scrollY ?? docEl?.scrollTop ?? 0));
+    const vh = Math.round(useContainer ? (targetEl.clientHeight || winVh) : winVh);
+    const sh = Math.round(useContainer ? (targetEl.scrollHeight || vh) : Math.max(winSh, vh));
+    return {
+      x: Math.round(useContainer ? (targetEl.scrollLeft || 0) : (window.scrollX ?? docEl?.scrollLeft ?? 0)),
+      y,
+      viewportHeight: vh,
+      scrollHeight: sh,
+      atTop: y <= 2,
+      atBottom: y + vh >= sh - 4
+    };
+  };
+  const findScrollableTarget = () => {
+    const docEl = document.scrollingElement || document.documentElement || document.body;
+    const winVh = window.innerHeight || document.documentElement?.clientHeight || 800;
+    const winSh = Math.max(docEl?.scrollHeight || 0, document.body?.scrollHeight || 0);
+    if (winSh > winVh + 20) return null;
+    let best = null;
+    let bestArea = 0;
+    const candidates = [...document.querySelectorAll('main,[role="main"],[class*="content"],[class*="layout"],[class*="table"],section,div')].slice(0, 400);
+    for (const el of candidates) {
+      if (!visible(el) || el.closest('[data-safapi-overlay]')) continue;
+      if ((el.scrollHeight || 0) <= (el.clientHeight || 0) + 40) continue;
+      const ov = getComputedStyle(el).overflowY;
+      if (ov !== 'auto' && ov !== 'scroll' && ov !== 'overlay') continue;
+      const r = el.getBoundingClientRect?.() || { width: el.clientWidth || 0, height: el.clientHeight || 0 };
+      const area = (r.width || 0) * (r.height || 0);
+      if (area > bestArea) {
+        bestArea = area;
+        best = el;
+      }
+    }
+    return best;
+  };
   if (request.operation === 'inspect') {
     const root = resolveReadingRoot(request.siteExtract);
     const extraExcluded = safeExcludeSelectors(request.siteExtract?.excludeSelectors);
     const inspectExcluded = extraExcluded.length ? '[data-safapi-overlay],' + extraExcluded.join(',') : '[data-safapi-overlay]';
-    const nodes = [...root.querySelectorAll('h1,h2,h3,h4,h5,h6,p,li,pre,blockquote,td,[role="heading"]')]
-      .filter(el => !el.closest(inspectExcluded) && visible(el) && text(el).length >= 12).slice(0, 800);
-    // Leaf-ish blocks avoid returning a list item and its entire nested list twice.
+    const nodes = [...root.querySelectorAll('h1,h2,h3,h4,h5,h6,p,li,pre,blockquote,tr,[role="row"],td,[role="heading"]')]
+      .filter(el => !el.closest(inspectExcluded) && visible(el))
+      .slice(0, 900);
+    const rowText = el => {
+      if (el.matches('tr,[role="row"]')) {
+        const cells = [...el.querySelectorAll(':scope > th, :scope > td, :scope > [role="columnheader"], :scope > [role="cell"], :scope > [role="gridcell"]')];
+        if (cells.length >= 2) {
+          return cells.map(c => text(c).replace(/\s+/g, ' ').trim()).filter(Boolean).join(' | ');
+        }
+      }
+      return text(el);
+    };
+    const capturedRows = new Set();
     let blockBudget = 30000;
-    const blocks = nodes.filter(el => !nodes.some(other => other !== el && el.contains(other) && text(other) === text(el)))
-      .slice(0, 240).map(el => {
-        const quote = text(el).slice(0, Math.min(2400, blockBudget)); blockBudget -= quote.length;
-        return {elementId: id(el), text: quote, tag: el.tagName.toLowerCase()};
-      }).filter(b => b.text.length);
+    const blocks = [];
+    for (const el of nodes) {
+      if (blocks.length >= 240 || blockBudget <= 0) break;
+      const isRow = el.matches('tr,[role="row"]');
+      const value = rowText(el).trim();
+      if (value.length < (isRow ? 6 : 12)) continue;
+      if (el.matches('td') && el.closest('tr,[role="row"]') && capturedRows.has(el.closest('tr,[role="row"]'))) continue;
+      if (!isRow && nodes.some(other => other !== el && el.contains(other) && text(other) === value)) continue;
+      if (isRow) capturedRows.add(el);
+      const quote = value.slice(0, Math.min(2400, blockBudget));
+      if (!quote.length) continue;
+      blockBudget -= quote.length;
+      blocks.push({elementId: id(el), text: quote, tag: el.tagName.toLowerCase()});
+    }
     let fieldBudget = 16000;
     const fields = [...document.querySelectorAll('input,textarea,select,[contenteditable="true"],[role="textbox"]')]
       .filter(el => visible(el) && !sensitive(el)).slice(0, 60).map(el => ({
@@ -1851,6 +1932,29 @@
         type: el.isContentEditable ? 'contenteditable' : (el.type || el.tagName.toLowerCase()), value: (() => { const v = fieldValue(el).slice(0, Math.min(8000, fieldBudget)); fieldBudget -= v.length; return v; })(),
         options: el.tagName === 'SELECT' ? [...el.options].slice(0, 80).map(o => ({value: o.value, label: o.label})) : undefined
       }));
+    const interactive = [];
+    const seenInteractive = new Set();
+    for (const el of document.querySelectorAll('a[href],button,input[type="button"],input[type="submit"],[role="button"],[role="link"],[role="tab"],[role="menuitem"],[role="treeitem"],[role="option"],summary')) {
+      if (interactive.length >= 120) break;
+      if (seenInteractive.has(el) || el.closest('[data-safapi-overlay]') || !visible(el)) continue;
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
+      const label = controlLabel(el).slice(0, 100);
+      if (!label) continue;
+      seenInteractive.add(el);
+      const item = {
+        elementId: id(el),
+        tag: el.tagName.toLowerCase(),
+        role: (el.getAttribute('role') || el.tagName.toLowerCase()).toLowerCase(),
+        text: label,
+        hazard: isDangerousAction(el, label)
+      };
+      if (el.href && /^https?:\/\//i.test(el.href)) item.href = el.href.slice(0, 1000);
+      const sel = el.getAttribute('aria-selected');
+      if (sel === 'true' || sel === 'false') item.selected = sel === 'true';
+      const exp = el.getAttribute('aria-expanded');
+      if (exp === 'true' || exp === 'false') item.expanded = exp === 'true';
+      interactive.push(item);
+    }
     const links = [...document.querySelectorAll('a[href]')].filter(visible).slice(0, 100)
       .map(el => ({elementId: id(el), text: text(el).slice(0, 160), url: el.href})).filter(l => /^https?:\/\//i.test(l.url));
     const videos = [...document.querySelectorAll('video,audio')].slice(0, 8).map(el => {
@@ -1862,12 +1966,52 @@
     const body = text(root).slice(0, 60000);
     const siteFields = extractSiteFields(request.siteExtract);
     const activeAdapterId = activeSiteAdapter()?.id || undefined;
+    const scrollTarget = findScrollableTarget();
     return JSON.stringify({documentId: state.documentId, title: document.title.slice(0, 500), url: location.href,
-      selection: String(window.getSelection?.() || '').slice(0, 8000), excerpt: body, blocks, fields, links, videos, liveCaptions, videoLearningMetadata:videos.length?videoLearningMetadata():undefined,
+      selection: String(window.getSelection?.() || '').slice(0, 8000), excerpt: body, blocks, fields, interactive, scroll: scrollSummary(scrollTarget), links, videos, liveCaptions, videoLearningMetadata:videos.length?videoLearningMetadata():undefined,
       siteFields, activeAdapterId,
       limitations: ['Only rendered DOM and accessible text tracks; no audio transcription, OCR, cross-origin frames or unopened mail history.', 'Block list and page text are bounded.']});
   }
   if (request.url !== location.href || request.documentId !== state.documentId) throw new Error('页面已变化，请重新读取后操作');
+  if (request.operation === 'scroll') {
+    if (request.elementId) {
+      const target = state.nodes.get(request.elementId);
+      if (!target || !target.isConnected || !visible(target)) throw new Error('目标元素已移除或不可见，请重新读取');
+      target.scrollIntoView({block: 'center', behavior: 'instant'});
+      const activeContainer = findScrollableTarget();
+      const s = scrollSummary(activeContainer);
+      return JSON.stringify({scrolled: true, scrollY: s.y, scrollHeight: s.scrollHeight, viewportHeight: s.viewportHeight, atTop: s.atTop, atBottom: s.atBottom});
+    }
+    const dir = ['down', 'up', 'top', 'bottom'].includes(request.direction) ? request.direction : 'down';
+    const rawAmt = Number(request.amount);
+    const amount = Number.isFinite(rawAmt) ? Math.min(3.0, Math.max(0.2, rawAmt)) : 0.8;
+    const container = findScrollableTarget();
+    if (container) {
+      const step = Math.round((container.clientHeight || 600) * amount);
+      if (dir === 'top') container.scrollTop = 0;
+      else if (dir === 'bottom') container.scrollTop = container.scrollHeight;
+      else if (dir === 'up') container.scrollTop = Math.max(0, (container.scrollTop || 0) - step);
+      else container.scrollTop = Math.min(container.scrollHeight, (container.scrollTop || 0) + step);
+      const s = scrollSummary(container);
+      return JSON.stringify({scrolled: true, scrollY: s.y, scrollHeight: s.scrollHeight, viewportHeight: s.viewportHeight, atTop: s.atTop, atBottom: s.atBottom});
+    }
+    const docEl = document.scrollingElement || document.documentElement || document.body;
+    const vh = window.innerHeight || docEl?.clientHeight || 800;
+    const step = Math.round(vh * amount);
+    if (dir === 'top') window.scrollTo({top: 0, behavior: 'instant'});
+    else if (dir === 'bottom') window.scrollTo({top: Math.max(docEl?.scrollHeight || 0, document.body?.scrollHeight || 0), behavior: 'instant'});
+    else if (dir === 'up') window.scrollBy({top: -step, behavior: 'instant'});
+    else window.scrollBy({top: step, behavior: 'instant'});
+    const s = scrollSummary(null);
+    return JSON.stringify({scrolled: true, scrollY: s.y, scrollHeight: s.scrollHeight, viewportHeight: s.viewportHeight, atTop: s.atTop, atBottom: s.atBottom});
+  }
+  if (request.operation === 'history_nav') {
+    const act = ['back', 'forward', 'reload'].includes(request.action) ? request.action : 'reload';
+    if (act === 'back') history.back();
+    else if (act === 'forward') history.forward();
+    else location.reload();
+    return JSON.stringify({navigated: true, action: act});
+  }
   const el = state.nodes.get(request.elementId);
   if (!el || !el.isConnected || !visible(el)) throw new Error('目标已移除或不可见，请重新读取');
   if (request.operation === 'locate') {
@@ -1875,6 +2019,28 @@
     el.scrollIntoView({block: 'center', behavior: 'instant'});
     el.animate([{outline: '3px solid #ffb300', backgroundColor: '#ffec9980'}, {outline: '3px solid transparent'}], {duration: 2400});
     return JSON.stringify({located: true, text: text(el).slice(0, 2400)});
+  }
+  if (request.operation === 'click') {
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true' || !isClickable(el) || sensitiveForClick(el)) {
+      throw new Error('目标控件不可点击或属于受保护控件');
+    }
+    const label = controlLabel(el);
+    if (isDangerousAction(el, label)) {
+      throw new Error('已拦截高风险按钮（支付、删除、发送或提交），请人工点击');
+    }
+    const expected = typeof request.expectedText === 'string' ? request.expectedText.trim() : '';
+    if (expected && !label.toLowerCase().includes(expected.toLowerCase())) {
+      throw new Error('按钮文字已变化，拒绝点击不匹配的控件，请重新读取');
+    }
+    el.scrollIntoView({block: 'center', behavior: 'instant'});
+    el.focus?.();
+    el.click();
+    return JSON.stringify({
+      clicked: true,
+      label,
+      href: (typeof el.href === 'string' && /^https?:\/\//i.test(el.href)) ? el.href : null,
+      url: location.href
+    });
   }
   if (request.operation === 'fill') {
     if (!isField(el) || sensitive(el) || el.disabled || el.readOnly) throw new Error('不能修改此字段（敏感、禁用或非编辑字段）');

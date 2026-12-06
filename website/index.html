@@ -394,7 +394,7 @@
               </div>
               <h3 data-i18n="w5Title">Zero click lag, offline SHA-256 KaTeX & CSS Highlights</h3>
               <p data-i18n="w5Desc">Optimistic UI updates keep controls snappy on click. Offline WKWebView renders marked + KaTeX + 20 local WOFF2 fonts with cross-turn selection, paired with CSS Custom Highlight API gutter notes that keep Safari scrolling at 120Hz.</p>
-              <div class="howto-note" data-i18n="w5Howto">How to use: Switch EN/中文 live in Settings or press ⌥⇧P anytime to dock or hide the sidebar.</div>
+              <div class="howto-note" data-i18n="w5Howto">How to use: Switch permission modes (Ask Only / Read & Assist / Browser Control) below the composer, click Highlight Page anytime, or press ⌥⇧P.</div>
             </div>
           </article>
         </div>
@@ -516,9 +516,9 @@
     <section class="section" id="security">
       <div class="container">
         <div class="section-head">
-          <span class="section-kicker" data-i18n="secKicker">06 / FAIL-CLOSED SECURITY MANIFESTO</span>
-          <h2 data-i18n="secTitle">Auditable capability boundaries, enforced before execution.</h2>
-          <p data-i18n="secSub">No silent elevation, no bundled credentials, and no --dangerously-skip-permissions — every tool call passes SafaPi's deterministic whitelist.</p>
+          <span class="section-kicker" data-i18n="secKicker">06 / PERMISSION TIERS & FAIL-CLOSED SECURITY</span>
+          <h2 data-i18n="secTitle">Three user-controlled tiers, enforced fail-closed in host code.</h2>
+          <p data-i18n="secSub">Switch between Ask Only, Read & Assist, and Browser Control right in the composer — payments, deletions, passwords, and submits remain hard-blocked.</p>
         </div>
 
         <div class="security-grid">
@@ -528,13 +528,13 @@
                 <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
                 <polyline points="9 12 11 14 15 10"></polyline>
               </svg>
-              <h3 data-i18n="allowTitle">Explicitly Allowed (mcp_safapi_*)</h3>
+              <h3 data-i18n="allowTitle">Explicitly Allowed (Tiered by User)</h3>
             </div>
             <ul class="sec-list">
-              <li data-i18n="allow1">Read visible active-tab metadata, text snapshots, and verifiable paragraph citations tied to the active window ID.</li>
-              <li data-i18n="allow2">Attach read-only CSS Custom Highlights and isolated Shadow DOM margin notes without mutating app state.</li>
+              <li data-i18n="allow1">Read visible active-tab metadata, text snapshots, billing/console tables, and verifiable paragraph citations.</li>
+              <li data-i18n="allow2">Attach read-only CSS Custom Highlights via the persistent Highlight Page chip and isolated Shadow DOM notes.</li>
               <li data-i18n="allow3">Stream viewport-first Immersive Translation overlays cleanly reversible per tab.</li>
-              <li data-i18n="allow4">Preview and draft structured non-sensitive form fields only after inspecting target inputs.</li>
+              <li data-i18n="allow4">In Browser Control mode, safely navigate public URLs, scroll SPA containers, and click non-hazardous console menus, filters, or pagination.</li>
               <li data-i18n="allow5">Run completely offline UI rendering using SHA-256 pinned JS/CSS/font bundles.</li>
             </ul>
           </div>
@@ -551,7 +551,7 @@
             <ul class="sec-list">
               <li data-i18n="deny1">Never grants shell access, bash execution, arbitrary file writes, or arbitrary JavaScript injection.</li>
               <li data-i18n="deny2">Never passes --dangerously-skip-permissions or auto-approves unknown ACP tool names.</li>
-              <li data-i18n="deny3">Never auto-submits forms, clicks Send on email/chat, triggers payments, or writes to password/OTP/card inputs.</li>
+              <li data-i18n="deny3">Never clicks payment, purchase, delete, or terminate buttons, never submits non-search forms, and never writes to password/OTP/card fields.</li>
               <li data-i18n="deny4">Never modifies your global ~/.pi/agent/settings.json, auth.json, or system npm -g packages.</li>
               <li data-i18n="deny5">Public v0.9.0 DMG ships strictly ad-hoc signed, plugin-free, and free of any bundled API keys or telemetry.</li>
             </ul>

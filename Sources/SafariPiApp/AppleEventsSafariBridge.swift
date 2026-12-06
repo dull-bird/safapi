@@ -252,6 +252,23 @@ final class AppleEventsSafariBridge: ObservableObject, SafariContextProvider {
         return SafariTabMetadata(id: "\(wid):\(index)", windowId: wid, tabIndex: index, title: value["title"] as? String ?? "", url: value["url"] as? String ?? raw, isActive: true)
     }
 
+    @discardableResult
+    func navigateTab(windowId: Int, tabIndex: Int, url raw: String, expectedURL: String? = nil) async throws -> SafariTabMetadata {
+        guard SafariBrowserPolicy.publicWebURL(raw) != nil else {
+            throw SafariContextError.executionFailed("仅支持不含凭据的公开 http(s) 网页")
+        }
+        var payload: [String: Any] = ["windowID": windowId, "tabIndex": tabIndex, "url": raw]
+        if let expectedURL { payload["expectedURL"] = expectedURL }
+        let result = try await Task.detached(priority: .userInitiated) {
+            try Self.callHandler("navigateTab", payload: payload)
+        }.value
+        guard let data = result.data(using: .utf8), let value = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let wid = value["windowId"] as? Int, let index = value["tabIndex"] as? Int else {
+            throw SafariContextError.parseFailed("跳转后标签元数据无效")
+        }
+        return SafariTabMetadata(id: "\(wid):\(index)", windowId: wid, tabIndex: index, title: value["title"] as? String ?? "", url: value["url"] as? String ?? raw, isActive: true)
+    }
+
     nonisolated static func jsLiteral(_ value: String) -> String {
         let bytes = try! JSONSerialization.data(withJSONObject: [value])
         let array = String(decoding: bytes, as: UTF8.self)
@@ -517,6 +534,21 @@ final class AppleEventsSafariBridge: ObservableObject, SafariContextProvider {
       }
       s.activate();
       return JSON.stringify({ windowId: w.id(), tabIndex: t.index(), title: t.name() || '', url: t.url() || req.url });
+    }
+
+    function navigateTab(payloadJSON) {
+      const req = JSON.parse(payloadJSON);
+      const s = Application('Safari');
+      if (!s.running()) throw new Error('请先打开 Safari');
+      const entries = orderedSafariWindows(s, typeof req.windowID === 'number' ? req.windowID : null);
+      const entry = entries.find(e => e.wid === req.windowID);
+      if (!entry) throw new Error('目标窗口已关闭');
+      const t = entry.tabs[req.tabIndex - 1];
+      if (!t) throw new Error('目标标签不存在');
+      if (typeof req.expectedURL === 'string' && t.url() !== req.expectedURL) throw new Error('页面地址已变化，请刷新后再试');
+      t.url = req.url;
+      entry.w.currentTab = t;
+      return JSON.stringify({ windowId: entry.wid, tabIndex: t.index(), title: t.name() || '', url: t.url() || req.url });
     }
 
     \(SafariPageOperationResponse.handlerSource)

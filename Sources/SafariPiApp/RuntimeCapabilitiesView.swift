@@ -47,8 +47,14 @@ struct RuntimeCapabilitiesView: View {
         switch name {
         case "safari_close_temp_tabs": return "自动清理不可用；仅返回拒绝，不关闭任何标签，请手动关闭"
         case "safari_a2ui": return "原生 SwiftUI 声明式交互卡片；仅渲染白名单组件，不执行任意 HTML 或脚本"
-        case "safari_translate_page": return "无插件网页沉浸式翻译；支持双语对照与无损替换模式"
-        case "safari_fill_field": return tabs.allowDraftFilling ? "草稿填写允许；需同页同文档与原值校验，绝不提交" : "宿主已关闭草稿填写"
+        case "safari_highlight_page": return tabs.permissionMode.allows(operation: "highlight_page") ? "当前权限（\(tabs.permissionMode.label(for: .zh))）已允许本地只读重点高亮" : "当前权限为「\(tabs.permissionMode.label(for: .zh))」，已禁用网页高亮"
+        case "safari_translate_page": return tabs.permissionMode.allows(operation: "translate_page") ? "无插件网页沉浸式翻译；支持双语对照与无损替换模式" : "当前权限为「\(tabs.permissionMode.label(for: .zh))」，已禁用网页翻译"
+        case "safari_navigate_tab": return tabs.permissionMode.allows(operation: "navigate_tab") ? "当前页安全跳转、前进/后退与刷新；仅限公开 HTTP(S)" : "当前权限为「\(tabs.permissionMode.label(for: .zh))」，需「浏览操控」"
+        case "safari_click_element": return tabs.permissionMode.allows(operation: "click_element") ? "可点击安全菜单、筛选与分页；硬拦截支付、删除、密码及非搜索提交" : "当前权限为「\(tabs.permissionMode.label(for: .zh))」，需「浏览操控」"
+        case "safari_scroll_page": return tabs.permissionMode.allows(operation: "scroll_page") ? "已允许滚动当前网页或内部控制台列表容器" : "当前权限为「\(tabs.permissionMode.label(for: .zh))」，已禁用自动滚动"
+        case "safari_fill_field":
+            if !tabs.permissionMode.allows(operation: "fill_field") { return "当前权限为「\(tabs.permissionMode.label(for: .zh))」，已禁用草稿填写" }
+            return tabs.allowDraftFilling ? "草稿填写允许；需同页同文档与原值校验，绝不提交" : "宿主已关闭草稿填写"
         case "safari_history": return tabs.allowBrowserHistory ? "仅按需查询；系统历史文件权限尚需实际验证" : "宿主关闭系统历史；仅会话记录可用"
         case "safari_pin_tab": return permissions.isAccessibilityTrusted ? "辅助功能已授权；仍需原生菜单结果验证" : "缺少辅助功能权限"
         case "web_search", "web_read":
@@ -68,8 +74,14 @@ struct RuntimeCapabilitiesView: View {
         switch name {
         case "safari_close_temp_tabs": return "Unavailable; always refuses to close tabs automatically"
         case "safari_a2ui": return "Native SwiftUI declarative UI cards; allowlisted components only, no arbitrary HTML/JS"
-        case "safari_translate_page": return "Plugin-free Immersive Translate in bilingual or lossless replace mode"
-        case "safari_fill_field": return tabs.allowDraftFilling ? "Draft-only filling enabled; never submits forms" : "Disabled in Settings"
+        case "safari_highlight_page": return tabs.permissionMode.allows(operation: "highlight_page") ? "Enabled in \(tabs.permissionMode.label(for: .en)) mode (read-only overlay)" : "Disabled in \(tabs.permissionMode.label(for: .en)) mode"
+        case "safari_translate_page": return tabs.permissionMode.allows(operation: "translate_page") ? "Plugin-free Immersive Translate in bilingual or lossless replace mode" : "Disabled in \(tabs.permissionMode.label(for: .en)) mode"
+        case "safari_navigate_tab": return tabs.permissionMode.allows(operation: "navigate_tab") ? "Safe in-tab navigation, back/forward, and reload for public HTTP(S)" : "Requires Browser Control mode"
+        case "safari_click_element": return tabs.permissionMode.allows(operation: "click_element") ? "Safe clicking on menus/filters/tabs; blocks pay, delete, password, and submit" : "Requires Browser Control mode"
+        case "safari_scroll_page": return tabs.permissionMode.allows(operation: "scroll_page") ? "Scrolling webpage and scrollable console panes allowed" : "Disabled in \(tabs.permissionMode.label(for: .en)) mode"
+        case "safari_fill_field":
+            if !tabs.permissionMode.allows(operation: "fill_field") { return "Disabled in \(tabs.permissionMode.label(for: .en)) mode" }
+            return tabs.allowDraftFilling ? "Draft-only filling enabled; never submits forms" : "Disabled in Settings"
         case "safari_history": return tabs.allowBrowserHistory ? "On-demand only; requires macOS history access" : "System history disabled in Settings"
         case "safari_pin_tab": return permissions.isAccessibilityTrusted ? "Accessibility granted; verified via Safari menu" : "Accessibility permission required"
         case "web_search", "web_read":

@@ -61,6 +61,9 @@ public enum PageIntentSuggestions {
         "www.fastmail.com", "fastmail.com", "mail.zoho.com", "mail.feishu.cn", "mail.larksuite.com"
     ]
 
+    public static let persistentHighlightActionID = "persistent-highlight-page"
+    public static let persistentClearHighlightsActionID = "persistent-clear-highlights"
+
     public static let allowedIcons: Set<String> = [
         "sparkles", "doc.text.magnifyingglass", "cpu", "exclamationmark.triangle",
         "arrowshape.turn.up.left", "checklist", "square.and.pencil", "checkmark.seal",
@@ -70,8 +73,63 @@ public enum PageIntentSuggestions {
         "play.circle", "quote.bubble", "magnifyingglass", "lightbulb",
         "arrow.triangle.swap", "list.bullet.indent", "wrench.and.screwdriver",
         "bubble.left.and.bubble.right", "doc.plaintext", "magnifyingglass.circle",
-        "waveform.path.ecg", "list.bullet.rectangle", "arrow.right.circle", "questionmark.bubble"
+        "waveform.path.ecg", "list.bullet.rectangle", "arrow.right.circle", "questionmark.bubble",
+        "highlighter", "eraser"
     ]
+
+    public static func supportsPageHighlight(url rawURL: String, pageKind: String = "web", hasVideo: Bool = false) -> Bool {
+        guard !hasVideo,
+              pageKind.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "pdf",
+              CompanionPrivacy.canonicalURL(rawURL) != nil else {
+            return false
+        }
+        return detectIntent(url: rawURL, pageKind: pageKind, hasVideo: hasVideo) != .mail
+    }
+
+    public static func highlightPageAction(activeCount: Int = 0, language: ResolvedAppLanguage = .zh) -> ChatQuickAction {
+        let label: String
+        if language == .en {
+            label = activeCount > 0 ? "Re-highlight (\(activeCount))" : "Highlight Page"
+            return ChatQuickAction(
+                id: persistentHighlightActionID,
+                label: label,
+                prompt: "Inspect the current Safari webpage with safari_inspect_tab (if not already fresh), then call safari_highlight_page (action=\"apply\") to mark 3 to 5 of the highest-value takeaways, key concepts, or caveats with exact verbatim quotes and short plain-language notes. Briefly list what you highlighted.",
+                icon: "highlighter",
+                requiresClarification: false,
+                source: .local
+            )
+        }
+        label = activeCount > 0 ? "重标重点 (\(activeCount))" : "网页标重点"
+        return ChatQuickAction(
+            id: persistentHighlightActionID,
+            label: label,
+            prompt: "请先用 safari_inspect_tab 核实当前 Safari 网页的 documentId 与最新段落块，再主动调用 safari_highlight_page（action=\"apply\"）在网页上标出 3 到 5 处最有价值的核心结论、关键概念或避坑提示（quote 必须一字不差，note 用简洁大白话点透原因），最后用一两句告诉我都标了哪几处。",
+            icon: "highlighter",
+            requiresClarification: false,
+            source: .local
+        )
+    }
+
+    public static func clearHighlightsAction(language: ResolvedAppLanguage = .zh) -> ChatQuickAction {
+        if language == .en {
+            return ChatQuickAction(
+                id: persistentClearHighlightsActionID,
+                label: "Clear Highlights",
+                prompt: "",
+                icon: "eraser",
+                requiresClarification: false,
+                source: .local
+            )
+        }
+        return ChatQuickAction(
+            id: persistentClearHighlightsActionID,
+            label: "清除高亮",
+            prompt: "",
+            icon: "eraser",
+            requiresClarification: false,
+            source: .local
+        )
+    }
 
     public static func videoTimelineSummaryAction(language: ResolvedAppLanguage = .zh) -> ChatQuickAction {
         if language == .en {

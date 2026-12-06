@@ -475,6 +475,7 @@ struct PiChatView: View {
                     companion: tabMonitor.companion,
                     sitePacks: tabMonitor.sitePacks,
                     activeTab: tabMonitor.registry.activeTab,
+                    permissionMode: tabMonitor.permissionMode,
                     usedActionIDs: usedQuickActionIDs,
                     onSelect: triggerQuickAction
                 )
@@ -500,6 +501,41 @@ struct PiChatView: View {
                     .accessibilityLabel(L10n.t("添加", "Attach", lang))
                     .help(L10n.t("添加引用、网页链接或浏览标签页", "Attach quote, page context, or browse tabs", lang))
                     .disabled(piBackend.isSwitchingConversation || piBackend.isStoppingNativeConversation)
+
+                    Menu {
+                        ForEach(AgentPermissionMode.allCases) { mode in
+                            Button {
+                                tabMonitor.permissionMode = mode
+                            } label: {
+                                Label(mode.label(for: lang), systemImage: mode == tabMonitor.permissionMode ? "checkmark" : mode.icon)
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: tabMonitor.permissionMode.icon)
+                                .font(.system(size: 11, weight: .medium))
+                            Text(tabMonitor.permissionMode.label(for: lang))
+                                .safapiFont(.small, weight: .medium)
+                                .lineLimit(1)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 8, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule().fill(tabMonitor.permissionMode == .browserControl ? SafaPiTheme.accent.opacity(0.12) : SafaPiTheme.tint)
+                        )
+                        .overlay(
+                            Capsule().stroke(tabMonitor.permissionMode == .browserControl ? SafaPiTheme.accent.opacity(0.35) : SafaPiTheme.line, lineWidth: 0.75)
+                        )
+                        .foregroundStyle(tabMonitor.permissionMode == .browserControl ? SafaPiTheme.accent : .primary)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .accessibilityLabel(L10n.t("助手权限模式", "Assistant permission mode", lang))
+                    .help(tabMonitor.permissionMode.summary(for: lang))
+
                     Spacer(minLength: 0)
                     if piBackend.displayedTranscript.isStreaming || isPreparingPrompt {
                         if !isPreparingPrompt && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -599,6 +635,10 @@ struct PiChatView: View {
     }
 
     private func triggerQuickAction(_ action: ChatQuickAction) {
+        if action.id == PageIntentSuggestions.persistentClearHighlightsActionID {
+            Task { await tabMonitor.companion.clearPageHighlights() }
+            return
+        }
         if let rawA2UI = action.a2uiSurfaceJSON,
            let payload = try? JSONSerialization.jsonObject(with: Data(rawA2UI.utf8)) as? [String: Any] {
             _ = piBackend.applyA2UIBridgeOperation(payload, scope: piBackend.displayedConversationScope)
@@ -609,7 +649,9 @@ struct PiChatView: View {
             triggerTimelineSummary(action: action)
             return
         }
-        usedQuickActionIDs.insert(action.id)
+        if action.id != PageIntentSuggestions.persistentHighlightActionID {
+            usedQuickActionIDs.insert(action.id)
+        }
         let extra = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let composed = extra.isEmpty ? action.prompt : "\(action.prompt)\n\n\(L10n.t("补充说明：", "Additional note: ", lang))\(extra)"
         submitDraft(overrideText: composed, displayText: extra.isEmpty ? action.label : nil)
@@ -915,18 +957,22 @@ private struct QuickActionSuggestionsBar: View {
     @ObservedObject var companion: ReadingCompanion
     @ObservedObject var sitePacks: SitePackManager
     let activeTab: TrackedTabInfo?
+    let permissionMode: AgentPermissionMode
     let usedActionIDs: Set<String>
     let onSelect: (ChatQuickAction) -> Void
     @AppStorage(AppLanguage.defaultsKey) private var appLanguageRaw = AppLanguage.zhHans.rawValue
     private var lang: ResolvedAppLanguage { AppLanguage.from(raw: appLanguageRaw).resolved() }
 
     private var actions: [ChatQuickAction] {
+        let pageKind = activeTab.flatMap { tab in
+            companion.snapshot["url"] as? String == tab.url ? (companion.snapshot["kind"] as? String) : nil
+        } ?? "web"
         let packActions: [ChatQuickAction]
         if let tab = activeTab,
            let pack = sitePacks.matchedPack(
             for: tab.url,
             title: tab.title,
-            pageKind: companion.snapshot["kind"] as? String ?? "web",
+            pageKind: pageKind,
             hasVideo: companion.hasVideo
            ) {
             packActions = pack.quickActions.map { $0.toChatQuickAction(packID: pack.id, language: lang) }
@@ -944,7 +990,7 @@ private struct QuickActionSuggestionsBar: View {
             base = PageIntentSuggestions.localSuggestions(
                 url: tab.url,
                 title: tab.title,
-                pageKind: companion.snapshot["kind"] as? String ?? "web",
+                pageKind: pageKind,
                 hasVideo: companion.hasVideo,
                 isLiveUpdating: companion.isLiveUpdatingPage,
                 language: lang
@@ -952,7 +998,30 @@ private struct QuickActionSuggestionsBar: View {
         } else {
             base = []
         }
-        return base.filter { !usedActionIDs.contains($0.id) }
+
+        let supportsHighlight = companion.pageHighlightsEnabled
+            && permissionMode.allows(operation: "highlight_page")
+            && (activeTab.map {
+                PageIntentSuggestions.supportsPageHighlight(url: $0.url, pageKind: pageKind, hasVideo: companion.hasVideo)
+            } ?? false)
+
+        let filteredBase = base.filter { action in
+            guard !usedActionIDs.contains(action.id) else { return false }
+            if supportsHighlight && action.id.hasSuffix("-highlight-page") { return false }
+            return true
+        }
+
+        guard supportsHighlight else { return filteredBase }
+
+        let starterA2UI = filteredBase.filter { $0.a2uiSurfaceJSON != nil }
+        let remaining = filteredBase.filter { $0.a2uiSurfaceJSON == nil }
+        var persistent: [ChatQuickAction] = [
+            PageIntentSuggestions.highlightPageAction(activeCount: companion.activeHighlightsCount, language: lang)
+        ]
+        if companion.activeHighlightsCount > 0 {
+            persistent.append(PageIntentSuggestions.clearHighlightsAction(language: lang))
+        }
+        return starterA2UI + persistent + remaining
     }
 
     var body: some View {
@@ -960,6 +1029,7 @@ private struct QuickActionSuggestionsBar: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(actions) { action in
+                        let isHighlightedChip = action.id == PageIntentSuggestions.persistentHighlightActionID && companion.activeHighlightsCount > 0
                         Button {
                             onSelect(action)
                         } label: {
@@ -967,7 +1037,7 @@ private struct QuickActionSuggestionsBar: View {
                                 let chipIcon = (action.id == "local-video-timeline-summary" && companion.preloadedTimelineSummary != nil) ? "bolt.fill" : action.icon
                                 Image(systemName: chipIcon)
                                     .safapiFont(.small)
-                                    .foregroundStyle(action.source == .ai ? SafaPiTheme.accent : .secondary)
+                                    .foregroundStyle((action.source == .ai || isHighlightedChip) ? SafaPiTheme.accent : .secondary)
                                 Text(action.label)
                                     .safapiFont(.small, weight: .medium)
                                     .foregroundStyle(.primary)
@@ -976,14 +1046,18 @@ private struct QuickActionSuggestionsBar: View {
                             .padding(.horizontal, 9)
                             .padding(.vertical, 5)
                             .background(
-                                Capsule().fill(action.source == .ai ? SafaPiTheme.accent.opacity(0.10) : SafaPiTheme.surface)
+                                Capsule().fill((action.source == .ai || isHighlightedChip) ? SafaPiTheme.accent.opacity(0.10) : SafaPiTheme.surface)
                             )
                             .overlay(
-                                Capsule().stroke(action.source == .ai ? SafaPiTheme.accent.opacity(0.28) : SafaPiTheme.line, lineWidth: 1)
+                                Capsule().stroke((action.source == .ai || isHighlightedChip) ? SafaPiTheme.accent.opacity(0.28) : SafaPiTheme.line, lineWidth: 1)
                             )
                         }
                         .buttonStyle(.plain)
-                        .help(action.requiresClarification ? L10n.t("先读取内容并向你确认意图，再动笔", "Reads content and clarifies your intent before writing", lang) : action.prompt)
+                        .help(action.id == PageIntentSuggestions.persistentClearHighlightsActionID
+                              ? L10n.t("立即清除当前网页上的所有重点高亮与浮标批注", "Immediately clear all highlights and margin notes on this webpage", lang)
+                              : (action.requiresClarification
+                                 ? L10n.t("先读取内容并向你确认意图，再动笔", "Reads content and clarifies your intent before writing", lang)
+                                 : action.prompt))
                     }
                 }
                 .padding(.vertical, 1)

@@ -177,6 +177,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return ["ok": true, "data": payload]
             }
             if operation == "translate_page" {
+                guard self.tabMonitor.permissionMode.allows(operation: "translate_page") else {
+                    let lang = L10n.resolved()
+                    return [
+                        "ok": false,
+                        "error": self.tabMonitor.permissionMode.denialMessage(for: "translate_page", language: lang),
+                        "currentMode": self.tabMonitor.permissionMode.rawValue,
+                        "requiredMode": AgentPermissionMode.requiredMode(for: "translate_page").rawValue
+                    ]
+                }
                 return await self.pageTranslator.handleAgentTool(args: args)
             }
             return await self.tabMonitor.handleBridgeOperation(operation: operation, args: args)

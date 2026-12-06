@@ -108,6 +108,8 @@ Ordinary users shouldn't have to know what "A2UI" is or ask for UI components by
 ## Highlights in v0.9.0
 
 - **Pure Agent CLI Immersive Translate**: Viewport-first parallel translation directly inside Safari (`safari_translate_page`) powered exclusively by your local Agent CLI with a warm 3-worker ACP session pool — zero external DeepL or Google Translate API keys. Defaults to matching your active chat model (`Follow Chat Model`), with one-click `Auto (Fastest/Cheapest)` or explicit model overrides.
+- **3-Tier Permission Modes & Safe Browser Control**: Switch anytime right from the composer bar between **Ask Only**, **Read & Assist**, and **Browser Control**. When **Browser Control** is active, SafaPi can inspect console tables & interactive controls, jump URLs (`safari_navigate_tab`), click safe menus/filters/tabs (`safari_click_element`), and scroll SPA panes (`safari_scroll_page`) across dashboards like billing consoles — while hard-blocking payments, deletions, passwords, and submits.
+- **Persistent One-Click Page Highlight Chip**: Compatible webpages always show **Highlight Page** (and **Clear Highlights** once marked) right above the composer so you can annotate takeaways on the page in one click.
 - **Unfocused Selection Sync & Isolated History**: Highlight passages inside Safari without moving focus and watch them stage immediately. Reopening a history conversation or closed tab restores the exact URL automatically and isolates context strictly per tab / Safari native Tab Group.
 - **Native Performance & Inline Thinking State**: Optimistic non-blocking SwiftUI interactions eliminate UI click lag. An inline **"Thinking…"** indicator sits directly beneath your message inside the transcript and vanishes the instant reply text streams.
 - **Declarative JSON Site Packs + Google A2UI v1.0**: 8 schema-validated bundled packs (`GitHub`, `arXiv / PDF`, `LeetCode`, `YouTube`, `Bilibili`, `Docs`, `Forums`, `Longform News`) plus user custom packs under `~/Library/Application Support/SafariPi/SitePacks/`. Agents render native SwiftUI Study Cards, Quizzes, and Coaches — zero arbitrary JS.
@@ -133,8 +135,8 @@ Bring the subscriptions or API credentials you already run in terminal. Configur
 ## Fail-Closed Security Boundaries
 
 - **Never** passes `--dangerously-skip-permissions` to ACP subprocesses. Tool execution passes through a strict JSON-RPC `session/request_permission` whitelist allowing only SafaPi's scoped `mcp_safapi_*` / `mcp__safapi__*` tools.
-- **Never** gives models shell access, arbitrary filesystem writes, or arbitrary JavaScript injection outside bounded DOM inspect/highlight/translate/draft operations.
-- **Never** auto-submits forms, clicks Send on email/chat, initiates payments, writes to password/OTP/card inputs, or closes personal browser tabs.
+- **Never** gives models shell access, arbitrary filesystem writes, or arbitrary JavaScript injection outside bounded DOM inspect, highlight, translate, scroll, safe menu/filter clicking, in-tab navigation, and draft operations gated by your selected Permission Mode (**Ask Only** / **Read & Assist** / **Browser Control**).
+- **Never** auto-submits non-search forms, clicks Send on email/chat, clicks purchase/payment/delete/terminate controls, writes to password/OTP/card inputs, or closes personal browser tabs.
 - **Never** mutates your global `~/.pi/agent/settings.json` or `~/.pi/agent/auth.json`.
 - **Never** bundles API keys, personal tokens, accounts, or telemetry in public releases.
 

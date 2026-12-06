@@ -88,7 +88,7 @@ export const SAFARI_TOOL_DEFS = [
     name: 'safari_inspect_tab',
     operation: 'inspect_tab',
     readOnly: true,
-    description: 'Read fresh rendered page: documentId, paragraph blocks with citationURL, selection, visible editable fields/old values, links, video time and accessible captions. No audio or OCR. Must inspect before fill or seek.',
+    description: 'Read fresh rendered page: documentId, paragraph and table-row blocks with citationURL, selection, visible editable fields/old values, interactive controls (buttons/menus/tabs/links with hazard flags), scroll metrics, video time and accessible captions. No audio or OCR. Must inspect before fill, click, or seek.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -161,7 +161,7 @@ export const SAFARI_TOOL_DEFS = [
     name: 'safari_highlight_page',
     operation: 'highlight_page',
     readOnly: false,
-    description: 'Apply or clear local read-only key-point highlights and brief note tooltips on a freshly inspected webpage. Never modifies page forms or data. Requires documentId and exact elementId/quote from safari_inspect_tab.',
+    description: 'Apply or clear local read-only key-point highlights and brief note tooltips on a freshly inspected webpage. Proactively call when the user asks to highlight key points/caveats/takeaways or triggers the Highlight Page chip. Never modifies page forms or data. Requires documentId and exact elementId/quote from safari_inspect_tab.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -324,6 +324,59 @@ export const SAFARI_TOOL_DEFS = [
         targetLanguage: { type: 'string', enum: ['auto', 'zh-Hans', 'en', 'ja'] },
       },
       required: ['action'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'safari_navigate_tab',
+    operation: 'navigate_tab',
+    readOnly: false,
+    description: 'Navigate an existing Safari tab in the current workspace (goto public http/https URL, back, forward, or reload). Requires Browser Control permission mode; re-inspect page after navigation.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tabId: tabIdSchema,
+        action: { type: 'string', enum: ['goto', 'back', 'forward', 'reload'] },
+        url: { type: 'string', minLength: 1, maxLength: 4000 },
+        waitMs: { type: 'integer', minimum: 0, maximum: 3000 },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'safari_click_element',
+    operation: 'click_element',
+    readOnly: false,
+    description: 'Click a visible non-hazardous interactive control (tab, menu item, filter/search button, pagination, link) verified from safari_inspect_tab interactive[]. Requires Browser Control permission mode and documentId + elementId. Hard-blocks payments, purchases, deletions, password/OTP controls, and non-search form submits.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tabId: tabIdSchema,
+        documentId: docIdSchema,
+        elementId: docIdSchema,
+        expectedText: { type: 'string', maxLength: 120 },
+        waitMs: { type: 'integer', minimum: 0, maximum: 3000 },
+      },
+      required: ['tabId', 'documentId', 'elementId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'safari_scroll_page',
+    operation: 'scroll_page',
+    readOnly: false,
+    description: 'Scroll the inspected Safari webpage or its main scrollable container (down, up, top, bottom, or scroll a specific elementId into view) to inspect further sections or tables. Requires documentId from safari_inspect_tab and Read & Assist or Browser Control permission mode.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tabId: tabIdSchema,
+        documentId: docIdSchema,
+        direction: { type: 'string', enum: ['down', 'up', 'top', 'bottom'] },
+        amount: { type: 'number', minimum: 0.2, maximum: 3.0 },
+        elementId: docIdSchema,
+      },
+      required: ['tabId', 'documentId'],
       additionalProperties: false,
     },
   },

@@ -395,7 +395,10 @@ test('safari-acp-runtime bridges ACP models, MCP tool calls, permission gating, 
     await sendCmd('r4', { type: 'prompt', message: '/safapi-capabilities' });
     const capNotify = await waitFor(r => r.type === 'extension_ui_request' && r.method === 'notify' && r.message?.includes('safapi-capabilities/1'));
     const capPayload = JSON.parse(capNotify.message);
-    assert.equal(capPayload.tools.length, 20);
+    assert.equal(capPayload.tools.length, 23);
+    assert.ok(capPayload.tools.some(t => t.name === 'safari_navigate_tab'));
+    assert.ok(capPayload.tools.some(t => t.name === 'safari_click_element'));
+    assert.ok(capPayload.tools.some(t => t.name === 'safari_scroll_page'));
     const a2uiTool = capPayload.tools.find(t => t.name === 'safari_a2ui');
     assert.ok(a2uiTool);
     assert.ok(a2uiTool.description.includes('Proactively'));

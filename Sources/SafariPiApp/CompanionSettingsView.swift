@@ -124,6 +124,23 @@ struct CompanionSettingsView: View {
             VStack(alignment: .leading, spacing: 8) {
                 DisclosureGroup(L10n.t("标签页权限与自动感知", "Tab Tracking & Permissions", lang)) {
                     VStack(alignment: .leading, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(L10n.t("助手操控权限", "Assistant Permission Mode", lang))
+                                .safapiFont()
+                                .foregroundStyle(.secondary)
+                            Picker("", selection: $tabMonitor.permissionMode) {
+                                ForEach(AgentPermissionMode.allCases) { mode in
+                                    Text(mode.label(for: lang)).tag(mode)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .labelsHidden()
+                            .controlSize(.small)
+                            Text(tabMonitor.permissionMode.summary(for: lang))
+                                .safapiFont(.small)
+                                .foregroundStyle(.secondary)
+                        }
+                        Divider()
                         Toggle(L10n.t("自动跟踪当前 Safari 标签切换", "Auto-track active Safari tab", lang), isOn: $tabMonitor.isAutoTrackingEnabled)
                             .safapiFont()
                         Toggle(L10n.t("随问题读取当前页正文与选区", "Include page text & selection on send", lang), isOn: $tabMonitor.autoPageContext).safapiFont()

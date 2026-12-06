@@ -59,4 +59,29 @@ struct PageIntentSuggestionsTests {
         #expect(!parsed[2].prompt.contains("\u{2022}"))
         #expect(parsed[2].icon == "sparkles")
     }
+
+    @Test func persistentHighlightChipsMatchEligibilityAndActiveCount() {
+        #expect(PageIntentSuggestions.supportsPageHighlight(url: "https://arxiv.org/abs/2401.12345"))
+        #expect(PageIntentSuggestions.supportsPageHighlight(url: "https://console.volcengine.com/finance/overview"))
+        #expect(!PageIntentSuggestions.supportsPageHighlight(url: "https://mail.google.com/mail/u/0/"))
+        #expect(!PageIntentSuggestions.supportsPageHighlight(url: "https://arxiv.org/pdf/2401.12345", pageKind: "pdf"))
+        #expect(!PageIntentSuggestions.supportsPageHighlight(url: "https://www.youtube.com/watch?v=abcdefghijk", hasVideo: true))
+        #expect(!PageIntentSuggestions.supportsPageHighlight(url: "about:blank"))
+
+        let freshZh = PageIntentSuggestions.highlightPageAction(activeCount: 0, language: .zh)
+        let activeZh = PageIntentSuggestions.highlightPageAction(activeCount: 4, language: .zh)
+        let clearZh = PageIntentSuggestions.clearHighlightsAction(language: .zh)
+        #expect(freshZh.id == PageIntentSuggestions.persistentHighlightActionID)
+        #expect(freshZh.label == "网页标重点")
+        #expect(activeZh.label == "重标重点 (4)")
+        #expect(clearZh.id == PageIntentSuggestions.persistentClearHighlightsActionID)
+        #expect(clearZh.label == "清除高亮")
+
+        let freshEn = PageIntentSuggestions.highlightPageAction(activeCount: 0, language: .en)
+        let activeEn = PageIntentSuggestions.highlightPageAction(activeCount: 2, language: .en)
+        let clearEn = PageIntentSuggestions.clearHighlightsAction(language: .en)
+        #expect(freshEn.label == "Highlight Page")
+        #expect(activeEn.label == "Re-highlight (2)")
+        #expect(clearEn.label == "Clear Highlights")
+    }
 }
