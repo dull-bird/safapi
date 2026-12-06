@@ -4,7 +4,7 @@ import Foundation
 @MainActor
 enum WindowBoundRead {
     static func perform<Stamp: Equatable, Value>(
-        stamp: Stamp, current: () -> Stamp, operation: () async throws -> Value
+        stamp: Stamp, current: () -> Stamp, operation: @MainActor () async throws -> Value
     ) async throws -> Value? {
         do {
             let value = try await operation()

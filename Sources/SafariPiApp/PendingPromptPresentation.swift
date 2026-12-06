@@ -62,7 +62,7 @@ struct PendingPromptPresentation {
     }
 
     @MainActor
-    func prepare<Context>(currentOrigin: () -> ConversationOrigin?, operation: () async -> Context) async -> Context? {
+    func prepare<Context>(currentOrigin: () -> ConversationOrigin?, operation: @MainActor () async -> Context) async -> Context? {
         // Let SwiftUI publish the cleared composer and synchronous preview before page-context collection starts.
         await Task.yield()
         guard !Task.isCancelled, currentOrigin() == origin else { return nil }

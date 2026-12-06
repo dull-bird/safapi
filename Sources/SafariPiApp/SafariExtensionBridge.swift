@@ -60,14 +60,14 @@ final class SafariExtensionBridge: ObservableObject {
         if let snap = snapshot, snap.isFresh() {
             return L10n.t("已收到扩展元数据（\(snap.tabs.count) 个标签）；物理身份绑定与自动清理尚未开放", "Received extension metadata (\(snap.tabs.count) tabs).", lang)
         }
-        switch isExtensionEnabledInSafari {
-        case true:
-            return L10n.t("已在 Safari 启用，等待 Safari 同步标签状态", "Enabled in Safari; waiting for tab sync", lang)
-        case false:
-            return L10n.t("可选研究扩展未启用；不影响基础功能。", "Optional research extension not enabled; core features unaffected.", lang)
-        case nil:
-            return L10n.t("正在检查 Safari 扩展状态", "Checking Safari extension status", lang)
+        if let enabled = isExtensionEnabledInSafari {
+            if enabled {
+                return L10n.t("已在 Safari 启用，等待 Safari 同步标签状态", "Enabled in Safari; waiting for tab sync", lang)
+            } else {
+                return L10n.t("可选研究扩展未启用；不影响基础功能。", "Optional research extension not enabled; core features unaffected.", lang)
+            }
         }
+        return L10n.t("正在检查 Safari 扩展状态", "Checking Safari extension status", lang)
     }
 
     func start() {
