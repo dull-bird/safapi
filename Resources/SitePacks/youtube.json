@@ -1,0 +1,69 @@
+{
+  "schemaVersion": 1,
+  "id": "youtube",
+  "version": "1.0.0",
+  "name": {
+    "zh": "YouTube 视频精读",
+    "en": "YouTube Study Companion"
+  },
+  "description": {
+    "zh": "适配 YouTube Watch 与 Shorts，支持双语字幕脉络梳理、地道表达提炼与时间跳转。",
+    "en": "Timestamped outlines, authentic phrasing notes, and caption-verified Q&A for YouTube."
+  },
+  "author": "SafaPi",
+  "priority": 70,
+  "category": "video",
+  "match": {
+    "hosts": ["youtube.com"],
+    "pathPatterns": ["^/watch$", "^/shorts/[A-Za-z0-9_-]{11}/?$"]
+  },
+  "proactive": {
+    "introGuidance": {
+      "zh": "聚焦这支 YouTube 视频的真实主线与说话意图，只聊标题、简介和已到达进度，不剧透后面例子。",
+      "en": "Describe the video thesis using only title, description, and reached timestamps without spoiling upcoming points."
+    },
+    "chatGuidance": {
+      "zh": "这是 YouTube 视频页。解释尽量对照原文字幕与关键表达，按需引用 [MM:SS] 时间锚点；涉及跳转时可调用 safari_seek_video。",
+      "en": "Ground explanations in available YouTube captions and [MM:SS] timestamps; use safari_seek_video when the user asks to jump."
+    },
+    "a2uiGuidance": {
+      "zh": "遇到语言精读或访谈视频，可用 safari_a2ui 输出重点词汇 CheckBox 清单或理解自测 ChoicePicker。",
+      "en": "For language or interview talks, consider safari_a2ui CheckBox lists or ChoicePicker checks."
+    }
+  },
+  "extract": {
+    "fields": {
+      "videoTitle": "h1.ytd-watch-metadata",
+      "channel": "ytd-video-owner-renderer #channel-name"
+    }
+  },
+  "quickActions": [
+    {
+      "id": "timeline",
+      "label": { "zh": "时间轴总结", "en": "Timeline Summary" },
+      "icon": "list.bullet.indent",
+      "prompt": {
+        "zh": "严格根据已读取的 YouTube 字幕与章节，按 [MM:SS - MM:SS] 分段梳理核心论点、转折与具体例子。",
+        "en": "Summarize the YouTube video chronologically using [MM:SS - MM:SS] segments grounded only in loaded captions."
+      }
+    },
+    {
+      "id": "expressions",
+      "label": { "zh": "提炼地道表达", "en": "Key Expressions" },
+      "icon": "quote.bubble",
+      "prompt": {
+        "zh": "只从目前已读到的原文字幕里挑选 4 到 6 个真正值得学的关键表达或术语，附上原本例句、中文含义与使用语境。",
+        "en": "Extract 4 to 6 useful expressions verified in the loaded captions with original sentences and usage context."
+      }
+    },
+    {
+      "id": "quiz",
+      "label": { "zh": "生成理解测验", "en": "Check Understanding" },
+      "icon": "checkmark.seal",
+      "prompt": {
+        "zh": "根据已经看到的字幕与章节内容，调用 safari_a2ui 生成 2 道检验核心概念的选择题卡片，帮我确认有没有真正听懂。",
+        "en": "Create a 2-question interactive ChoicePicker card using safari_a2ui based on the watched video segments."
+      }
+    }
+  ]
+}

@@ -12,6 +12,8 @@ public struct ChatQuickAction: Identifiable, Equatable, Hashable, Codable, Senda
     public let icon: String
     public let requiresClarification: Bool
     public let source: Source
+    public let a2uiSurfaceJSON: String?
+    public let sitePackID: String?
 
     public init(
         id: String,
@@ -19,7 +21,9 @@ public struct ChatQuickAction: Identifiable, Equatable, Hashable, Codable, Senda
         prompt: String,
         icon: String = "sparkles",
         requiresClarification: Bool = false,
-        source: Source = .local
+        source: Source = .local,
+        a2uiSurfaceJSON: String? = nil,
+        sitePackID: String? = nil
     ) {
         self.id = id
         self.label = label
@@ -27,6 +31,8 @@ public struct ChatQuickAction: Identifiable, Equatable, Hashable, Codable, Senda
         self.icon = icon
         self.requiresClarification = requiresClarification
         self.source = source
+        self.a2uiSurfaceJSON = a2uiSurfaceJSON
+        self.sitePackID = sitePackID
     }
 }
 
@@ -55,7 +61,7 @@ public enum PageIntentSuggestions {
         "www.fastmail.com", "fastmail.com", "mail.zoho.com", "mail.feishu.cn", "mail.larksuite.com"
     ]
 
-    private static let allowedIcons: Set<String> = [
+    public static let allowedIcons: Set<String> = [
         "sparkles", "doc.text.magnifyingglass", "cpu", "exclamationmark.triangle",
         "arrowshape.turn.up.left", "checklist", "square.and.pencil", "checkmark.seal",
         "arrow.left.arrow.right", "book.closed", "exclamationmark.shield",
@@ -66,6 +72,43 @@ public enum PageIntentSuggestions {
         "bubble.left.and.bubble.right", "doc.plaintext", "magnifyingglass.circle",
         "waveform.path.ecg", "list.bullet.rectangle", "arrow.right.circle", "questionmark.bubble"
     ]
+
+    public static func videoTimelineSummaryAction(language: ResolvedAppLanguage = .zh) -> ChatQuickAction {
+        if language == .en {
+            return ChatQuickAction(
+                id: "local-video-timeline-summary",
+                label: "Timeline Summary",
+                prompt: """
+Please summarize this video strictly along a chronological timeline using ONLY the extracted subtitles, video chapters, and verified metadata (do not invent unverified timestamps or details):
+
+1. Core Thesis (1-2 sentences): State what the video actually argues or resolves, plus its final conclusion.
+2. Timeline Sections: Organize by time order in `[MM:SS - MM:SS] Section Title`, with 1 to 3 concise plain-language bullets per section covering concrete arguments, turning points, examples, or data shifts.
+3. Key Takeaways: List 2 to 3 most useful conclusions or memorable insights from the whole talk.
+
+If subtitles are incomplete, sampled, or unavailable, state coverage clearly in one short sentence first without guessing missing segments.
+""",
+                icon: "list.bullet.indent",
+                requiresClarification: false,
+                source: .local
+            )
+        }
+        return ChatQuickAction(
+            id: "local-video-timeline-summary",
+            label: "时间轴总结",
+            prompt: """
+请严格依据已提取的视频字幕、章节分区与已核实标题简介，按时间轴梳理整支视频的内容（禁止编造未出现的时间戳或细节）：
+
+1. 一句话主线与结论（1 到 2 句）：直接说明视频讲了什么核心问题，最终落点或结论是什么。
+2. 分时段核心脉络：按时间先后用 `[MM:SS - MM:SS] 段落标题` 分区，每段用 1 到 3 条大白话要点讲清这一段的核心论点、关键例子、转折或数据变化（去掉水词与套话）。
+3. 值得带走的要点：提炼 2 到 3 条整支视频最实用或最容易记住的洞察。
+
+若当前仅拿到抽样字幕或暂未读取到字幕，请先用一句话如实说明覆盖范围，只基于现有材料总结，不脑补缺失片段。
+""",
+            icon: "list.bullet.indent",
+            requiresClarification: false,
+            source: .local
+        )
+    }
 
     public static func detectIntent(
         url rawURL: String,
@@ -115,7 +158,8 @@ public enum PageIntentSuggestions {
         title: String = "",
         pageKind: String = "web",
         hasVideo: Bool = false,
-        isLiveUpdating: Bool = false
+        isLiveUpdating: Bool = false,
+        language: ResolvedAppLanguage = .zh
     ) -> [ChatQuickAction] {
         let trimmedURL = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedURL.isEmpty,
@@ -125,7 +169,11 @@ public enum PageIntentSuggestions {
             return []
         }
 
-        switch detectIntent(url: trimmedURL, title: title, pageKind: pageKind, hasVideo: hasVideo, isLiveUpdating: isLiveUpdating) {
+        let intent = detectIntent(url: trimmedURL, title: title, pageKind: pageKind, hasVideo: hasVideo, isLiveUpdating: isLiveUpdating)
+        if language == .en {
+            return englishSuggestions(for: intent)
+        }
+        switch intent {
         case .mail:
             return [
                 ChatQuickAction(
@@ -263,6 +311,7 @@ public enum PageIntentSuggestions {
 
         case .video:
             return [
+                videoTimelineSummaryAction(language: .zh),
                 ChatQuickAction(
                     id: "local-video-now",
                     label: "总结目前看点",
@@ -391,6 +440,269 @@ public enum PageIntentSuggestions {
                     id: "local-general-verify",
                     label: "查证与延伸",
                     prompt: "围绕当前网页的核心主题，帮我补充关键背景或查证一手公开来源。",
+                    icon: "magnifyingglass"
+                )
+            ]
+        }
+    }
+
+    private static func englishSuggestions(for intent: PageIntentKind) -> [ChatQuickAction] {
+        switch intent {
+        case .mail:
+            return [
+                ChatQuickAction(
+                    id: "local-mail-reply",
+                    label: "Draft Reply",
+                    prompt: "I want to reply to this email. Please read it first, summarize what the sender needs in one or two sentences, then ask me 2 to 3 concise clarifying questions (accept/decline/reschedule, key dates, desired tone) before drafting.",
+                    icon: "arrowshape.turn.up.left",
+                    requiresClarification: true
+                ),
+                ChatQuickAction(
+                    id: "local-mail-summary",
+                    label: "Extract Action Items",
+                    prompt: "Read this email and extract the key takeaways, deadlines, and concrete follow-up action items for me.",
+                    icon: "checklist"
+                ),
+                ChatQuickAction(
+                    id: "local-mail-compose",
+                    label: "Compose New Email",
+                    prompt: "I want to compose a new email. Before writing, ask me 2 to 3 short questions about recipient, goal, key details, and tone.",
+                    icon: "square.and.pencil",
+                    requiresClarification: true
+                )
+            ]
+        case .paper:
+            return [
+                ChatQuickAction(
+                    id: "local-paper-summary",
+                    label: "Summarize Paper",
+                    prompt: "Summarize this paper in clear prose: the problem it tackles, the core method, key quantitative results, and boundary conditions.",
+                    icon: "doc.text.magnifyingglass"
+                ),
+                ChatQuickAction(
+                    id: "local-paper-method",
+                    label: "Break Down Method",
+                    prompt: "Explain the core mechanism from first principles and highlight what actually differs from prior baselines.",
+                    icon: "cpu"
+                ),
+                ChatQuickAction(
+                    id: "local-paper-limits",
+                    label: "Spot Limitations",
+                    prompt: "Analyze key assumptions, evaluation gaps, and practical failure modes or reproduction caveats.",
+                    icon: "exclamationmark.triangle"
+                )
+            ]
+        case .search:
+            return [
+                ChatQuickAction(
+                    id: "local-search-best",
+                    label: "Pick Best Sources",
+                    prompt: "Identify the most authoritative primary sources on these search results and explain why they are worth opening first.",
+                    icon: "checkmark.seal"
+                ),
+                ChatQuickAction(
+                    id: "local-search-compare",
+                    label: "Compare Views",
+                    prompt: "Synthesize points of consensus, disagreement, and likely secondary-source noise across the visible search results.",
+                    icon: "arrow.left.arrow.right"
+                ),
+                ChatQuickAction(
+                    id: "local-search-answer",
+                    label: "Direct Answer",
+                    prompt: "Give me a clear, evidence-backed takeaway based on these search results and any primary references.",
+                    icon: "sparkles"
+                )
+            ]
+        case .docs:
+            return [
+                ChatQuickAction(
+                    id: "local-docs-key",
+                    label: "Key Usage",
+                    prompt: "Distill the practical API usage, critical options, and defaults from this documentation without repeating boilerplate.",
+                    icon: "book.closed"
+                ),
+                ChatQuickAction(
+                    id: "local-docs-pitfalls",
+                    label: "Pitfalls & Limits",
+                    prompt: "Find important gotchas, version or platform constraints, and prerequisites hidden in these docs.",
+                    icon: "exclamationmark.shield"
+                ),
+                ChatQuickAction(
+                    id: "local-docs-example",
+                    label: "Minimal Example",
+                    prompt: "Write a clean, minimal runnable example based on this documentation and note the key steps.",
+                    icon: "chevron.left.forwardslash.chevron.right"
+                )
+            ]
+        case .codeIssueOrPR:
+            return [
+                ChatQuickAction(
+                    id: "local-issue-root",
+                    label: "Root Cause",
+                    prompt: "Summarize the root cause discussed in this Issue or PR, current consensus, and recommended fix.",
+                    icon: "ant"
+                ),
+                ChatQuickAction(
+                    id: "local-issue-impact",
+                    label: "Assess Impact",
+                    prompt: "Analyze the blast radius, edge cases, and potential regression risks of the proposed changes.",
+                    icon: "arrow.triangle.branch"
+                ),
+                ChatQuickAction(
+                    id: "local-issue-reply",
+                    label: "Draft Comment",
+                    prompt: "I want to post a follow-up comment here. Briefly summarize where the thread is stuck, then ask me 2 short questions about my stance or repro details before drafting.",
+                    icon: "arrowshape.turn.up.left",
+                    requiresClarification: true
+                )
+            ]
+        case .codeRepo:
+            return [
+                ChatQuickAction(
+                    id: "local-repo-overview",
+                    label: "Understand Repo",
+                    prompt: "Explain in plain terms what problem this repository solves, its core design, and when to use it.",
+                    icon: "folder.badge.gearshape"
+                ),
+                ChatQuickAction(
+                    id: "local-repo-start",
+                    label: "Quick Start",
+                    prompt: "Outline the minimal install, setup, and run steps shown on this page along with setup gotchas.",
+                    icon: "play.rectangle"
+                ),
+                ChatQuickAction(
+                    id: "local-repo-compare",
+                    label: "Compare Alternatives",
+                    prompt: "How does this project compare with common alternatives in terms of strengths, tradeoffs, and architecture?",
+                    icon: "scale.3d"
+                )
+            ]
+        case .video:
+            return [
+                videoTimelineSummaryAction(language: .en),
+                ChatQuickAction(
+                    id: "local-video-now",
+                    label: "So Far Summary",
+                    prompt: "Summarize the main points covered up to the current playback timestamp without spoiling later parts of the video.",
+                    icon: "play.circle"
+                ),
+                ChatQuickAction(
+                    id: "local-video-notes",
+                    label: "Key Concepts",
+                    prompt: "Extract and clearly explain the key concepts or expressions introduced up to this point in the video.",
+                    icon: "quote.bubble"
+                ),
+                ChatQuickAction(
+                    id: "local-video-bg",
+                    label: "Background Context",
+                    prompt: "Provide helpful background context or primary references for the topic covered in this video.",
+                    icon: "magnifyingglass"
+                )
+            ]
+        case .encyclopedia:
+            return [
+                ChatQuickAction(
+                    id: "local-wiki-intuition",
+                    label: "Explain Intuitively",
+                    prompt: "Explain this topic using clear intuition and concrete examples rather than reciting textbook definitions.",
+                    icon: "lightbulb"
+                ),
+                ChatQuickAction(
+                    id: "local-wiki-diff",
+                    label: "Related Contrasts",
+                    prompt: "What closely related concepts is this often confused with, and what is the essential difference?",
+                    icon: "arrow.triangle.swap"
+                ),
+                ChatQuickAction(
+                    id: "local-wiki-map",
+                    label: "Core Outline",
+                    prompt: "Condense the core principles, evolution, and practical uses on this page into crisp bullet points.",
+                    icon: "list.bullet.indent"
+                )
+            ]
+        case .discussion:
+            return [
+                ChatQuickAction(
+                    id: "local-discuss-fix",
+                    label: "Best Solutions",
+                    prompt: "Extract the most reliable, practical solutions in this thread along with their conditions and caveats.",
+                    icon: "wrench.and.screwdriver"
+                ),
+                ChatQuickAction(
+                    id: "local-discuss-split",
+                    label: "Key Disagreements",
+                    prompt: "What are the main viewpoints and tradeoffs debated in this discussion thread?",
+                    icon: "bubble.left.and.bubble.right"
+                ),
+                ChatQuickAction(
+                    id: "local-discuss-reply",
+                    label: "Draft Reply",
+                    prompt: "Summarize the current focus of this thread and ask me 1 or 2 short questions about my point before drafting a reply.",
+                    icon: "arrowshape.turn.up.left",
+                    requiresClarification: true
+                )
+            ]
+        case .newsArticle:
+            return [
+                ChatQuickAction(
+                    id: "local-article-core",
+                    label: "Core Takeaway",
+                    prompt: "Summarize the central claim, concrete facts, and latest development in this article in two or three clear sentences.",
+                    icon: "doc.plaintext"
+                ),
+                ChatQuickAction(
+                    id: "local-article-check",
+                    label: "Check Evidence",
+                    prompt: "What is the strongest evidence in this article, and are there hidden assumptions or primary sources worth verifying?",
+                    icon: "magnifyingglass.circle"
+                ),
+                ChatQuickAction(
+                    id: "local-article-impact",
+                    label: "Practical Impact",
+                    prompt: "What concrete impact does this development have on engineering workflows, tool choices, or users?",
+                    icon: "sparkles"
+                )
+            ]
+        case .liveGeneral:
+            return [
+                ChatQuickAction(
+                    id: "local-live-now",
+                    label: "What's On Screen",
+                    prompt: "This page is updating dynamically. Summarize the key information and current state shown right now.",
+                    icon: "waveform.path.ecg"
+                ),
+                ChatQuickAction(
+                    id: "local-live-points",
+                    label: "Key Points Now",
+                    prompt: "Distill the currently visible content on this page into clear bullet points.",
+                    icon: "list.bullet.rectangle"
+                ),
+                ChatQuickAction(
+                    id: "local-live-next",
+                    label: "Suggested Next Step",
+                    prompt: "Briefly describe the current state of the page and ask 1 or 2 quick questions if needed before suggesting next steps.",
+                    icon: "arrow.right.circle",
+                    requiresClarification: true
+                )
+            ]
+        case .general:
+            return [
+                ChatQuickAction(
+                    id: "local-general-summary",
+                    label: "Summarize Page",
+                    prompt: "Summarize the main points, takeaways, and notable details on this webpage in plain language.",
+                    icon: "doc.text.magnifyingglass"
+                ),
+                ChatQuickAction(
+                    id: "local-general-explain",
+                    label: "Explain Key Details",
+                    prompt: "Break down the most important or easy-to-miss details on this page with clear context.",
+                    icon: "lightbulb"
+                ),
+                ChatQuickAction(
+                    id: "local-general-verify",
+                    label: "Verify & Explore",
+                    prompt: "Provide helpful background context and check authoritative public sources for the topic on this page.",
                     icon: "magnifyingglass"
                 )
             ]

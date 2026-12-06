@@ -12,6 +12,8 @@ struct SafariTabsView: View {
     @State private var loadingTabId: String?
     @State private var pageExtractError: SafariContextError?
     @State private var captureNonce: UUID?
+    @AppStorage(AppLanguage.defaultsKey) private var appLanguageRaw = AppLanguage.zhHans.rawValue
+    private var lang: ResolvedAppLanguage { AppLanguage.from(raw: appLanguageRaw).resolved() }
 
     private var displayedTabs: [TrackedTabInfo] {
         tabMonitor.registry.findTabs(query: searchQuery, limit: 80)
@@ -25,7 +27,7 @@ struct SafariTabsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                TextField("搜索标签标题、域名、arXiv ID…", text: $searchQuery)
+                TextField(L10n.t("搜索标签标题、域名、arXiv ID…", "Search title, host, arXiv ID…", lang), text: $searchQuery)
                     .textFieldStyle(.roundedBorder)
                     .controlSize(.small)
 
@@ -42,16 +44,16 @@ struct SafariTabsView: View {
                 }
                 .controlSize(.small)
                 .disabled(tabMonitor.isRefreshing)
-                .help("刷新 Safari 标签列表")
+                .help(L10n.t("刷新 Safari 标签列表", "Refresh Safari tabs", lang))
             }
 
             HStack {
-                Text("\(tabMonitor.registry.tabs.count) 个已打开标签")
+                Text(L10n.t("\(tabMonitor.registry.tabs.count) 个已打开标签", "\(tabMonitor.registry.tabs.count) open tabs", lang))
                     .safapiFont(.small)
                     .foregroundStyle(.secondary)
                 Spacer()
                 if !tabMonitor.registry.tabs.isEmpty {
-                    Button("全部附入对话") {
+                    Button(L10n.t("全部附入对话", "Attach All", lang)) {
                         if piBackend.captureConversationOrigin() != nil { onAttachAndClose(.workspaceTabs(tabMonitor.registry.tabs.map(\.asMetadata))) }
                     }
                     .controlSize(.mini)
@@ -60,11 +62,11 @@ struct SafariTabsView: View {
 
             if let err = tabMonitor.lastError ?? pageExtractError {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(err.localizedDescription)
+                    Text(err.localizedMessage(for: lang))
                         .safapiFont()
                         .foregroundStyle(.red)
                     if err == .automationDenied {
-                        Button("打开自动化设置") {
+                        Button(L10n.t("打开自动化设置", "Open Automation Settings", lang)) {
                             permissions.openAutomationSettings()
                         }
                         .controlSize(.small)
@@ -78,13 +80,55 @@ struct SafariTabsView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 6) {
                     if displayedTabs.isEmpty {
-                        Text(tabMonitor.registry.tabs.isEmpty ? "暂无可显示的 Safari 标签页。" : "未找到匹配的标签页。")
+                        Text(tabMonitor.registry.tabs.isEmpty ? L10n.t("暂无可显示的 Safari 标签页。", "No Safari tabs available.", lang) : L10n.t("未找到匹配的标签页。", "No matching tabs.", lang))
                             .safapiFont()
                             .foregroundStyle(.secondary)
                             .padding(.top, 12)
                     } else {
                         ForEach(displayedTabs) { tab in
                             tabRow(tab)
+                            Divider()
+                        }
+                    }
+
+                    let closedFiltered = tabMonitor.recentlyClosedTabs.filter { tab in
+                        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                        guard !q.isEmpty else { return true }
+                        return tab.title.lowercased().contains(q)
+                            || tab.url.lowercased().contains(q)
+                            || tab.host.lowercased().contains(q)
+                    }
+                    if !closedFiltered.isEmpty {
+                        HStack {
+                            Text(L10n.t("最近关闭（点击重新打开）", "Recently Closed (Click to Reopen)", lang))
+                                .safapiFont(.small, weight: .semibold)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                        }
+                        .padding(.top, 8)
+                        ForEach(closedFiltered) { closed in
+                            Button {
+                                tabMonitor.reopenClosedTab(closed)
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "arrow.uturn.backward.circle")
+                                        .foregroundStyle(.secondary)
+                                        .font(.system(size: 11))
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(closed.title.isEmpty ? closed.host : closed.title)
+                                            .safapiFont()
+                                            .lineLimit(1)
+                                        Text(closed.url)
+                                            .safapiFont(.small)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.vertical, 2)
                             Divider()
                         }
                     }
@@ -120,13 +164,13 @@ struct SafariTabsView: View {
                                 .fontWeight(isActive ? .semibold : .regular)
                                 .lineLimit(1)
                             if isRelated {
-                                Text("关联")
+                                Text(L10n.t("关联", "Related", lang))
                                     .safapiFont(.small)
                                     .padding(.horizontal, 4)
                                     .background(Color.green.opacity(0.15), in: Capsule())
                                     .foregroundStyle(.green)
                             } else if isPrev {
-                                Text("上一个")
+                                Text(L10n.t("上一个", "Previous", lang))
                                     .safapiFont(.small)
                                     .padding(.horizontal, 4)
                                     .background(Color.secondary.opacity(0.14), in: Capsule())
@@ -146,7 +190,7 @@ struct SafariTabsView: View {
             }
             .buttonStyle(.plain)
 
-            Button("附链接") {
+            Button(L10n.t("附链接", "Link", lang)) {
                 if piBackend.captureConversationOrigin() != nil { onAttachAndClose(.tabMetadata(tab.asMetadata)) }
             }
             .controlSize(.mini)
@@ -160,7 +204,7 @@ struct SafariTabsView: View {
                     ProgressView()
                         .controlSize(.mini)
                 } else {
-                    Text("读正文")
+                    Text(L10n.t("读正文", "Excerpt", lang))
                 }
             }
             .controlSize(.mini)

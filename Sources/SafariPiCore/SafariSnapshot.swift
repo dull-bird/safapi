@@ -95,6 +95,24 @@ public enum SafariContextError: Error, LocalizedError, Equatable, Sendable {
             return "读取 Safari 标签失败：\(detail)"
         }
     }
+
+    public func localizedMessage(for language: ResolvedAppLanguage) -> String {
+        guard language == .en else { return errorDescription ?? "" }
+        switch self {
+        case .safariNotRunning:
+            return "Safari is not running."
+        case .pageTransition:
+            return "Tab is navigating or loading; waiting for it to settle."
+        case .automationDenied:
+            return "Automation permission for Safari is not granted (System Settings -> Privacy & Security -> Automation)."
+        case .javascriptFromAppleEventsDisabled:
+            return "Allow JavaScript from Apple Events is off in Safari (Settings -> Advanced -> Show features for web developers -> Develop menu). Or use Attach Page Link instead."
+        case .parseFailed(let detail):
+            return "Failed to parse Safari snapshot: \(detail)"
+        case .executionFailed(let detail):
+            return "Failed to read Safari tab: \(detail)"
+        }
+    }
 }
 
 /// Pluggable Safari context seam.

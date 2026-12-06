@@ -1,0 +1,71 @@
+{
+  "schemaVersion": 1,
+  "id": "bilibili",
+  "version": "1.0.0",
+  "name": {
+    "zh": "B 站视频伴读",
+    "en": "Bilibili Video Companion"
+  },
+  "description": {
+    "zh": "为 B 站视频页提供无剧透时间轴拆解、核心表达提取与本地弹幕提示。",
+    "en": "Caption-grounded timelines, no-spoiler notes, and bilingual study prompts for Bilibili videos."
+  },
+  "author": "SafaPi",
+  "priority": 70,
+  "category": "video",
+  "match": {
+    "hosts": ["bilibili.com"],
+    "pathPatterns": ["^/video/BV[A-Za-z0-9]{10}/?$"],
+    "excludePathPatterns": ["^/search(?:/|$)"]
+  },
+  "proactive": {
+    "introGuidance": {
+      "zh": "紧扣 B 站标题、UP 主目的与已到达画面/字幕给出简短开场看点，不剧透后半段展开。",
+      "en": "Highlight what makes this Bilibili video worth watching using only reached context and creator metadata without spoiling later segments."
+    },
+    "chatGuidance": {
+      "zh": "这是 B 站视频页。回答优先结合分时段字幕、章节和时间码 [MM:SS] 定位；若作者在做英语或专业知识精读，兼顾概念因果与地道表达。",
+      "en": "Focus on Bilibili video cues, timestamps [MM:SS], chapters, and any verified creator teaching intent."
+    },
+    "a2uiGuidance": {
+      "zh": "用户希望测试理解或整理分段要点时，可以用 safari_a2ui 生成自测 ChoicePicker 或复习清单。",
+      "en": "When appropriate, offer interactive comprehension quizzes or key takeaway checklists with safari_a2ui."
+    }
+  },
+  "extract": {
+    "fields": {
+      "videoTitle": "h1.video-title",
+      "uploader": ".up-info-container .up-name, .up-info--right .up-name",
+      "description": ".video-desc-container .desc-info-text, .basic-desc-info"
+    }
+  },
+  "quickActions": [
+    {
+      "id": "timeline",
+      "label": { "zh": "时间轴总结", "en": "Timeline Summary" },
+      "icon": "list.bullet.indent",
+      "prompt": {
+        "zh": "请严格按时间先后顺序总结整支 B 站视频，用 [MM:SS - MM:SS] 分段，写出每段关键论据或例子，未拿到字幕的片段绝不脑补。",
+        "en": "Summarize this Bilibili video chronologically using [MM:SS - MM:SS] sections grounded only in available subtitles and chapters."
+      }
+    },
+    {
+      "id": "chapters",
+      "label": { "zh": "核心看点与脉络", "en": "Core Takeaways" },
+      "icon": "lightbulb",
+      "prompt": {
+        "zh": "用大白话提炼这支视频最核心的 3 个论点或实操结论，并标出各自出现的大致时间点。",
+        "en": "Distill the 3 main ideas or practical takeaways with their timestamps."
+      }
+    },
+    {
+      "id": "danmaku",
+      "label": { "zh": "发送本地学习弹幕", "en": "Local Study Danmaku" },
+      "icon": "bubble.left.and.bubble.right",
+      "prompt": {
+        "zh": "请先调用 safari_inspect_tab 核对当前视频播放状态与文档 ID，再围绕当前播放附近的内容调用 safari_video_danmaku 发送 3 到 5 条简洁不剧透的本地 AI 重点弹幕。",
+        "en": "Inspect the current video documentId first, then send 3 to 5 concise local AI study danmaku notes around the current playback timestamp."
+      }
+    }
+  ]
+}

@@ -116,7 +116,7 @@ private struct CodeFenceBlockView: View {
                         .foregroundStyle(copied ? .green : .secondary)
                 }
                 .buttonStyle(.plain)
-                .help("复制代码")
+                .help(L10n.t("复制代码", "Copy code", L10n.resolved()))
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)

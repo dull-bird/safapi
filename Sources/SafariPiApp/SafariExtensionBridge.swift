@@ -55,17 +55,18 @@ final class SafariExtensionBridge: ObservableObject {
     }
 
     var statusSummary: String {
-        guard researchOrFixtureEnabled else { return "无插件模式：基础功能无需 Safari 扩展。" }
+        let lang = L10n.resolved()
+        guard researchOrFixtureEnabled else { return L10n.t("无插件模式：基础功能无需 Safari 扩展。", "Plugin-free mode: core features require no Safari extension.", lang) }
         if let snap = snapshot, snap.isFresh() {
-            return "已收到扩展元数据（\(snap.tabs.count) 个标签）；物理身份绑定与自动清理尚未开放"
+            return L10n.t("已收到扩展元数据（\(snap.tabs.count) 个标签）；物理身份绑定与自动清理尚未开放", "Received extension metadata (\(snap.tabs.count) tabs).", lang)
         }
         switch isExtensionEnabledInSafari {
         case true:
-            return "已在 Safari 启用，等待 Safari 同步标签状态"
+            return L10n.t("已在 Safari 启用，等待 Safari 同步标签状态", "Enabled in Safari; waiting for tab sync", lang)
         case false:
-            return "可选研究扩展未启用；不影响基础功能。"
+            return L10n.t("可选研究扩展未启用；不影响基础功能。", "Optional research extension not enabled; core features unaffected.", lang)
         case nil:
-            return "正在检查 Safari 扩展状态"
+            return L10n.t("正在检查 Safari 扩展状态", "Checking Safari extension status", lang)
         }
     }
 
@@ -160,7 +161,7 @@ final class SafariExtensionBridge: ObservableObject {
         ) { [weak self] error in
             Task { @MainActor [weak self] in
                 if let error {
-                    self?.lastErrorMessage = "无法打开 Safari 扩展设置：\(error.localizedDescription)"
+                    self?.lastErrorMessage = L10n.t("无法打开 Safari 扩展设置：\(error.localizedDescription)", "Could not open Safari Extensions settings: \(error.localizedDescription)", L10n.resolved())
                 } else {
                     self?.lastErrorMessage = nil
                 }
@@ -335,7 +336,7 @@ final class SafariExtensionBridge: ObservableObject {
     ) async -> [String: Any] {
         [
             "ok": false,
-            "error": "暂不支持自动关闭标签：尚不能核实未保存编辑和关闭竞态；未关闭任何标签",
+            "error": L10n.t("暂不支持自动关闭标签：尚不能核实未保存编辑和关闭竞态；未关闭任何标签", "Automatic tab closing is disabled: unsaved edits and close races cannot be verified.", L10n.resolved()),
             "closedCount": 0
         ]
     }

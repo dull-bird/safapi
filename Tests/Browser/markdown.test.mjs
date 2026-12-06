@@ -215,3 +215,24 @@ test('aggregate text cap also bounds groups while preserving failures and comple
  assert.equal(f.requests.length,0);
  f.dom.window.close();
 });
+test('inline thinking status renders directly after user message, updates in place, and vanishes cleanly',()=>{
+ const f=fixture(),w=f.dom.window;
+ const entries=[{id:'u1',role:'user',text:'请总结这段原理',attachments:[],hasText:true}];
+ w.SafaPiMarkdown.renderTranscript(f.el,{scopeKey:'think/g1',entries,liveActivity:'正在整理页面信息…'});
+ const list=f.el.querySelector('.transcript-list');
+ const statusNode=list.querySelector('.msg-thinking-status');
+ assert.ok(statusNode);
+ assert.strictEqual(list.lastElementChild,statusNode);
+ assert.equal(statusNode.querySelector('.msg-thinking-label').textContent,'正在整理页面信息…');
+
+ // Update label in-place without recreating DOM node
+ w.SafaPiMarkdown.renderTranscript(f.el,{scopeKey:'think/g1',entries,liveActivity:'正在思考…'});
+ assert.strictEqual(list.querySelector('.msg-thinking-status'),statusNode);
+ assert.equal(statusNode.querySelector('.msg-thinking-label').textContent,'正在思考…');
+
+ // Disappears immediately once thinking completes / visible reply streams
+ const doneEntries=[...entries,{id:'a1',role:'assistant',markdown:'核心结论如下',plainText:'核心结论如下',hasText:true,isStreaming:true}];
+ w.SafaPiMarkdown.renderTranscript(f.el,{scopeKey:'think/g1',entries:doneEntries,liveActivity:null});
+ assert.equal(list.querySelector('.msg-thinking-status'),null);
+ f.dom.window.close();
+});

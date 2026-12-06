@@ -116,6 +116,128 @@ import Testing
         #expect(controller.automaticPanelWidth == true)
         #expect(preferences.automaticPanelWidth == true)
         #expect(abs(controller.fixturePanel.frame.width - controller.dockingConfig.preferredPanelWidth) <= 1)
+
+        controller.isPinnedOnTop = true
+        #expect(controller.fixturePanel.level == .floating)
+        #expect(controller.fixturePanel.collectionBehavior.contains(.canJoinAllSpaces))
+        #expect(!controller.fixturePanel.collectionBehavior.contains(.moveToActiveSpace))
+
+        controller.isPinnedOnTop = false
+        #expect(controller.fixturePanel.level == .normal)
+        #expect(controller.fixturePanel.collectionBehavior.contains(.moveToActiveSpace))
+        #expect(!controller.fixturePanel.collectionBehavior.contains(.canJoinAllSpaces))
+
         controller.fixturePanel.close()
+    }
+
+    @Test func persistentUserHideSurvivesAppSwitchUntilExplicitReopen() {
+        _ = NSApplication.shared
+        let suite = "SafaPiPersistentHide." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("safapi-hide-" + UUID().uuidString)
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let preferences = CompanionPreferences(defaults: defaults)
+        let tracker = SafariWindowTracker()
+        let bridge = AppleEventsSafariBridge()
+        let companion = ReadingCompanion(bridge: bridge, defaults: defaults, profileFile: root.appendingPathComponent("p.json"), memoryFile: root.appendingPathComponent("m.json"))
+        let tabs = SafariTabMonitor(bridge: bridge, tracker: tracker, preferences: preferences, companion: companion)
+        let backend = PiRpcClient(preferences: preferences, conversations: ConversationArchive(root: root.appendingPathComponent("c")))
+        backend.disableChildLaunch = true
+        let controller = CompanionPanelController(
+            tracker: tracker,
+            permissions: PermissionsManager(checkTrust: { true }, prompt: {}, openSettings: {}),
+            safariBridge: bridge,
+            tabMonitor: tabs,
+            piBackend: backend,
+            performance: PerformanceMonitor(defaults: defaults, logFile: root.appendingPathComponent("perf.jsonl")),
+            preferences: preferences,
+            defaults: defaults
+        )
+        defer { controller.fixturePanel.close() }
+
+        controller.hideAndOptionallyRestore()
+        #expect(controller.isUserHidden)
+        #expect(preferences.isUserHidden)
+        #expect(!controller.isDockedEnabled)
+        #expect(!controller.isVisible)
+
+        // Switching to another app and back to Safari must keep it hidden.
+        tracker.applyFixtureFrontmostApp(.other)
+        tracker.applyFixtureFrontmostApp(.safari)
+        controller.showAndDock(focusPanel: false)
+        #expect(controller.isUserHidden)
+        #expect(!controller.isDockedEnabled)
+
+        // Explicit reopen / toggle clears isUserHidden and enables docking again.
+        controller.toggleFromUserTrigger()
+        #expect(!controller.isUserHidden)
+        #expect(!preferences.isUserHidden)
+        #expect(controller.isDockedEnabled)
+
+        // Relaunching with persisted isUserHidden keeps panel hidden initially.
+        controller.hideAndOptionallyRestore()
+        let relaunched = CompanionPanelController(
+            tracker: tracker,
+            permissions: PermissionsManager(checkTrust: { true }, prompt: {}, openSettings: {}),
+            safariBridge: bridge,
+            tabMonitor: tabs,
+            piBackend: backend,
+            performance: PerformanceMonitor(defaults: defaults, logFile: root.appendingPathComponent("perf2.jsonl")),
+            preferences: preferences,
+            defaults: defaults
+        )
+        defer { relaunched.fixturePanel.close() }
+        #expect(relaunched.isUserHidden)
+        #expect(!relaunched.isDockedEnabled)
+    }
+
+    @Test func updateToggleShortcutPersistsOnSuccessAndRejectsFailure() {
+        _ = NSApplication.shared
+        let suite = "SafaPiUpdateShortcut." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("safapi-hotkey-" + UUID().uuidString)
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+        let preferences = CompanionPreferences(defaults: defaults)
+        let tracker = SafariWindowTracker()
+        let bridge = AppleEventsSafariBridge()
+        let companion = ReadingCompanion(bridge: bridge, defaults: defaults, profileFile: root.appendingPathComponent("p.json"), memoryFile: root.appendingPathComponent("m.json"))
+        let tabs = SafariTabMonitor(bridge: bridge, tracker: tracker, preferences: preferences, companion: companion)
+        let backend = PiRpcClient(preferences: preferences, conversations: ConversationArchive(root: root.appendingPathComponent("c")))
+        backend.disableChildLaunch = true
+        let controller = CompanionPanelController(
+            tracker: tracker,
+            permissions: PermissionsManager(checkTrust: { true }, prompt: {}, openSettings: {}),
+            safariBridge: bridge,
+            tabMonitor: tabs,
+            piBackend: backend,
+            performance: PerformanceMonitor(defaults: defaults, logFile: root.appendingPathComponent("perf.jsonl")),
+            preferences: preferences,
+            defaults: defaults
+        )
+        defer { controller.fixturePanel.close() }
+
+        let custom = GlobalShortcut(
+            keyCode: 40,
+            carbonModifiers: GlobalShortcut.controlModifier | GlobalShortcut.cmdModifier
+        )
+        var shouldAccept = false
+        var notifiedShortcut: GlobalShortcut?
+        controller.onUpdateToggleShortcut = { _ in shouldAccept }
+        controller.onToggleShortcutChanged = { notifiedShortcut = $0 }
+
+        #expect(!controller.updateToggleShortcut(custom))
+        #expect(controller.toggleShortcut == .defaultToggle)
+        #expect(preferences.togglePanelShortcut == .defaultToggle)
+        #expect(notifiedShortcut == nil)
+
+        shouldAccept = true
+        #expect(controller.updateToggleShortcut(custom))
+        #expect(controller.toggleShortcut == custom)
+        #expect(preferences.togglePanelShortcut == custom)
+        #expect(notifiedShortcut == custom)
+
+        #expect(controller.resetToggleShortcut())
+        #expect(controller.toggleShortcut == .defaultToggle)
+        #expect(preferences.togglePanelShortcut == .defaultToggle)
     }
 }

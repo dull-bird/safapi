@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "id": "github",
+  "version": "1.0.0",
+  "name": {
+    "zh": "GitHub 仓库与 PR 助手",
+    "en": "GitHub Repo & PR Assistant"
+  },
+  "description": {
+    "zh": "提取仓库简介、Issue 状态与 PR 信息，帮助快速看清架构用途、Issue 根因与变更风险。",
+    "en": "Extracts repo summary, issue/PR status, and focuses analysis on architecture and code-change risks."
+  },
+  "author": "SafaPi",
+  "priority": 60,
+  "category": "code",
+  "match": {
+    "hosts": ["github.com", "gitlab.com", "gitee.com"],
+    "excludePathPatterns": ["^/search(?:/|$)", "^/settings(?:/|$)"]
+  },
+  "proactive": {
+    "introGuidance": {
+      "zh": "如果是仓库主页，直说这个项目解决什么实际痛点、核心结构与定位；如果是 Issue 或 PR，直说问题根因、讨论卡点或这次改动影响了什么模块。",
+      "en": "For repo homepages, summarize the problem solved and core design; for issues or PRs, pinpoint root cause, consensus, or impact."
+    },
+    "highlightGuidance": {
+      "zh": "优先标出关键配置、限制条件、报错根因或破坏性变更说明（避坑优先用 caution）。",
+      "en": "Highlight key configs, breaking changes, root causes, or environment constraints."
+    },
+    "a2uiGuidance": {
+      "zh": "审查 PR 或比较技术方案时，可按需用 safari_a2ui 生成包含风险 CheckBox 的审查确认卡。",
+      "en": "When reviewing PRs or trade-offs, use safari_a2ui CheckBox lists when interactive tracking is helpful."
+    }
+  },
+  "extract": {
+    "excludeSelectors": [".js-header-wrapper", "footer", ".flash"],
+    "fields": {
+      "repoAbout": ".Layout-sidebar p.f4, [data-pjax='#repo-content-pjax-container'] p.f4",
+      "issueOrPrState": "[data-testid='issue-state-label'], .gh-header-meta .State",
+      "languages": ".Layout-sidebar .BorderGrid-cell ul.list-style-none"
+    }
+  },
+  "quickActions": [
+    {
+      "id": "architecture",
+      "label": { "zh": "拆解用途与结构", "en": "Architecture & Usage" },
+      "icon": "chevron.left.forwardslash.chevron.right",
+      "prompt": {
+        "zh": "根据当前 GitHub 页面已读到的内容，直接说清这个项目/改动的核心用途、关键模块分工与上手要注意的约束。",
+        "en": "Based on visible repository content, summarize core purpose, module roles, and key setup constraints."
+      }
+    },
+    {
+      "id": "issue-root-cause",
+      "label": { "zh": "提炼讨论与根因", "en": "Root Cause & Consensus" },
+      "icon": "ant",
+      "prompt": {
+        "zh": "如果是 Issue 或 PR，请按目前真正读到的楼层与代码说明，提炼核心报错/需求根因、已达成共识与尚未解决的风险点；未展开的折叠评论明确说明未读到。",
+        "en": "Summarize visible root cause, agreed decisions, and open risks without inventing collapsed comments."
+      }
+    },
+    {
+      "id": "draft-comment",
+      "label": { "zh": "协助起草回复", "en": "Draft Reply" },
+      "icon": "square.and.pencil",
+      "requiresClarification": true,
+      "prompt": {
+        "zh": "我要在此页面起草一条 Issue 或 PR 回复。请先用两句话概括当前上下文，然后问我 2 到 3 个简短问题确认立场、要核对的信息与期望语气，先别擅自成稿。",
+        "en": "Summarize the current Issue/PR thread briefly first, then ask 2 to 3 quick questions about my stance, points to include, and tone before drafting."
+      }
+    }
+  ]
+}

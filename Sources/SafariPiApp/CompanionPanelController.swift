@@ -27,8 +27,15 @@ final class CompanionPanelController: NSObject, ObservableObject, NSWindowDelega
     var onHide: (() -> Void)?
     var onShow: (() -> Void)?
     var onPanelActivated: (() -> Void)?
+    var onBeforeNewSession: (() -> Void)?
+    var onAfterNewSession: (() -> Void)?
+    var onUpdateToggleShortcut: ((GlobalShortcut) -> Bool)?
+    var onShortcutRecordingChanged: ((Bool) -> Void)?
+    var onToggleShortcutChanged: ((GlobalShortcut) -> Void)?
     var isVisible: Bool { panel.isVisible }
-    @Published var isDockedEnabled: Bool = true {
+    @Published private(set) var toggleShortcut: GlobalShortcut
+    @Published private(set) var isUserHidden: Bool
+    @Published var isDockedEnabled: Bool {
         didSet {
             if !isDockedEnabled {
                 onHide?()
@@ -69,7 +76,12 @@ final class CompanionPanelController: NSObject, ObservableObject, NSWindowDelega
         didSet { preferences.restoreSafariOnClose = restoreSafariOnClose }
     }
     @Published var isPinnedOnTop: Bool = false {
-        didSet { syncLayoutAndPresentation(forceActivateIfNoSafari: false) }
+        didSet {
+            syncLayoutAndPresentation(forceActivateIfNoSafari: false)
+            if isPinnedOnTop && panel.isVisible && !panel.isKeyWindow {
+                panel.orderFrontRegardless()
+            }
+        }
     }
     @Published var dockEdge: DockEdge {
         didSet {
@@ -89,6 +101,7 @@ final class CompanionPanelController: NSObject, ObservableObject, NSWindowDelega
     let tabMonitor: SafariTabMonitor
     let piBackend: PiRpcClient
     let performance: PerformanceMonitor
+    let translator: PageTranslationController?
     let presentation = CompanionPresentation()
     private let preferences: CompanionPreferences
     private let defaults: UserDefaults
@@ -104,6 +117,7 @@ final class CompanionPanelController: NSObject, ObservableObject, NSWindowDelega
     private var lastLiveResizeSyncAt: Date = .distantPast
     private var fullScreenExitRetryTask: Task<Void, Never>?
     private var autoAttachArmed = true
+    private var allowStandaloneWithoutSafariWindow = false
     private var cancellables: Set<AnyCancellable> = []
 
     init(
@@ -113,6 +127,7 @@ final class CompanionPanelController: NSObject, ObservableObject, NSWindowDelega
         tabMonitor: SafariTabMonitor,
         piBackend: PiRpcClient,
         performance: PerformanceMonitor,
+        translator: PageTranslationController? = nil,
         preferences: CompanionPreferences = CompanionPreferences(),
         defaults: UserDefaults = .standard,
         bringSafariForward: (() -> Bool)? = nil
@@ -123,6 +138,7 @@ final class CompanionPanelController: NSObject, ObservableObject, NSWindowDelega
         self.tabMonitor = tabMonitor
         self.piBackend = piBackend
         self.performance = performance
+        self.translator = translator
         self.preferences = preferences
         self.defaults = defaults
         self.requestSafariForward = bringSafariForward ?? { [weak tracker] in
@@ -133,7 +149,12 @@ final class CompanionPanelController: NSObject, ObservableObject, NSWindowDelega
         let savedAutoShrink = preferences.autoShrinkSafari
         let savedAutoSplitMax = preferences.autoSplitMaximize
         let savedWidth = preferences.preferredPanelWidth
+        let savedHidden = preferences.isUserHidden
 
+        self.toggleShortcut = preferences.togglePanelShortcut
+        self.isUserHidden = savedHidden
+        self.autoAttachArmed = !savedHidden
+        self._isDockedEnabled = Published(initialValue: !savedHidden)
         self.autoAttachWhenSafariActivates = preferences.autoAttachWhenSafariActivates
         self.automaticPanelWidth = preferences.automaticPanelWidth
         self.autoShrinkSafari = savedAutoShrink
@@ -170,8 +191,8 @@ final class CompanionPanelController: NSObject, ObservableObject, NSWindowDelega
         tracker.onStateChanged = { [weak self] in
             guard let self else { return }
             // Closing our panel commonly hands focus straight back to Safari;
-            // do not interpret that same handoff as a request to reopen it.
-            if self.tracker.frontmostApp == .other { self.autoAttachArmed = true }
+            // do not interpret that same handoff as a request to reopen it, and respect persistent hide.
+            if self.tracker.frontmostApp == .other && !self.isUserHidden { self.autoAttachArmed = true }
             self.syncLayoutAndPresentation(forceActivateIfNoSafari: false)
         }
 
@@ -193,7 +214,12 @@ final class CompanionPanelController: NSObject, ObservableObject, NSWindowDelega
         isApplyingProgrammaticPanelFrame = true
         defer { isApplyingProgrammaticPanelFrame = false }
         panel.delegate = self
-        panel.onUserMouseDown = { [weak self] in self?.bringSafariForwardForUserInteraction() }
+        panel.onUserMouseDown = { [weak self] in
+            guard let self else { return }
+            if !(self.isPinnedOnTop && self.tracker.frontmostApp != .safari) {
+                self.bringSafariForwardForUserInteraction()
+            }
+        }
         panel.onCancelOperation = { [weak self] in
             guard let self else { return false }
             let hadPopover = self.presentation.showsTabs || self.presentation.showsSettings
@@ -219,23 +245,45 @@ final class CompanionPanelController: NSObject, ObservableObject, NSWindowDelega
             safariBridge: safariBridge,
             tabMonitor: tabMonitor,
             piBackend: piBackend,
+            translator: translator,
             presentation: presentation
         ).defaultAppStorage(defaults)
         let initialSize = panel.frame.size
         panel.contentViewController = NSHostingController(rootView: rootView)
         CompactTitlebar.install(on: panel,
-            identity: CompanionTitlebarIdentity(controller: self, tracker: tracker, permissions: permissions),
-            actions: CompactTitlebarActions(presentation: presentation,
+            identity: CompanionTitlebarIdentity(controller: self, tracker: tracker, permissions: permissions).defaultAppStorage(defaults),
+            actions: CompanionTitlebarActions(controller: self, tracker: tracker, presentation: presentation,
                 snap: { [weak self] in self?.snapNow() },
                 newConversation: { [weak self] in self?.startNewPiSession() },
                 tabs: SafariTabsView(safariBridge: safariBridge, tabMonitor: tabMonitor, permissions: permissions, piBackend: piBackend, onAttachAndClose: { [weak self] attachment in
                     self?.presentation.stage(attachment); self?.presentation.showsTabs = false
                 }).frame(width: 360, height: 440).defaultAppStorage(defaults),
-                settings: CompanionSettingsView(controller: self, tracker: tracker, tabMonitor: tabMonitor, piBackend: piBackend).frame(width: 340, height: 480).defaultAppStorage(defaults)))
+                settings: CompanionSettingsView(controller: self, tracker: tracker, tabMonitor: tabMonitor, piBackend: piBackend, translator: translator).frame(width: 340, height: 480).defaultAppStorage(defaults)).defaultAppStorage(defaults))
         // Hosting controller assignment can shrink the hidden panel to SwiftUI's minWidth; restore target size before first show.
         var restored = panel.frame
         restored.size = initialSize
         panel.setFrame(restored, display: false, animate: false)
+    }
+
+    @discardableResult
+    func updateToggleShortcut(_ shortcut: GlobalShortcut) -> Bool {
+        guard shortcut.isValid else { return false }
+        if let handler = onUpdateToggleShortcut, !handler(shortcut) {
+            return false
+        }
+        preferences.togglePanelShortcut = shortcut
+        toggleShortcut = shortcut
+        onToggleShortcutChanged?(shortcut)
+        return true
+    }
+
+    @discardableResult
+    func resetToggleShortcut() -> Bool {
+        updateToggleShortcut(.defaultToggle)
+    }
+
+    func setShortcutRecording(_ recording: Bool) {
+        onShortcutRecordingChanged?(recording)
     }
 
     func toggleFromUserTrigger() {
@@ -248,26 +296,36 @@ final class CompanionPanelController: NSObject, ObservableObject, NSWindowDelega
     }
 
     func showAndDock(focusPanel: Bool) {
+        if !focusPanel && isUserHidden { return }
+        if focusPanel {
+            isUserHidden = false
+            preferences.isUserHidden = false
+        }
         autoAttachArmed = true
         permissions.refresh()
         isDockedEnabled = true
         tracker.reattachIfTrusted(forUserInteraction: focusPanel)
 
         if tracker.trackedWindow != nil {
+            allowStandaloneWithoutSafariWindow = false
             syncLayoutAndPresentation(forceActivateIfNoSafari: false)
             if focusPanel {
                 bringSafariForwardForUserInteraction()
                 NSApp.activate(ignoringOtherApps: true)
                 panel.makeKeyAndOrderFront(nil)
             }
-        } else {
-            // Standalone fallback (Safari not running yet or Accessibility not yet granted).
+        } else if focusPanel || !permissions.isAccessibilityTrusted {
+            // Standalone fallback when explicitly opened or awaiting permissions before Safari starts.
+            allowStandaloneWithoutSafariWindow = true
             positionFallbackSplitEdge()
             if focusPanel { bringSafariForwardForUserInteraction() }
             NSApp.activate(ignoringOtherApps: true)
             panel.makeKeyAndOrderFront(nil)
+        } else {
+            allowStandaloneWithoutSafariWindow = false
+            syncLayoutAndPresentation(forceActivateIfNoSafari: false)
         }
-        onShow?()
+        if panel.isVisible { onShow?() }
     }
 
     /// Used by actual panel mouse-down and explicit show/reopen only, not key-window,
@@ -281,15 +339,30 @@ final class CompanionPanelController: NSObject, ObservableObject, NSWindowDelega
 
     func hideAndOptionallyRestore() {
         onHide?()
+        isUserHidden = true
+        preferences.isUserHidden = true
         autoAttachArmed = false
+        allowStandaloneWithoutSafariWindow = false
         isDockedEnabled = false
+        presentation.closePopovers()
         panel.orderOut(nil)
     }
 
     func snapNow() {
+        isUserHidden = false
+        preferences.isUserHidden = false
+        autoAttachArmed = true
+        if !isDockedEnabled { isDockedEnabled = true }
         permissions.refresh()
         tracker.reattachIfTrusted()
         syncLayoutAndPresentation(forceActivateIfNoSafari: true)
+    }
+
+    func refreshPanelDisplayIfVisible() {
+        guard panel.isVisible else { return }
+        panel.contentView?.needsLayout = true
+        panel.contentView?.needsDisplay = true
+        panel.displayIfNeeded()
     }
 
     func exitSafariFullScreenAndSplit() {
@@ -304,8 +377,14 @@ final class CompanionPanelController: NSObject, ObservableObject, NSWindowDelega
         if piBackend.connectionState == .ready && piBackend.mayChangeNativeConfiguration
             && piBackend.displayedConversationScope == piBackend.conversationScope
             && !ConversationArchive.hasSubstantiveMessages(piBackend.displayedTranscript) {
+            onBeforeNewSession?()
             tabMonitor.companion.resetProactiveAttemptForCurrentPage()
-            Task { await piBackend.newSession() }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.piBackend.newSession()
+                self.tabMonitor.schedulePreparation(force: true)
+                self.onAfterNewSession?()
+            }
         } else {
             tabMonitor.workspace.startNewConversation(registry: tabMonitor.registry)
         }
@@ -319,11 +398,17 @@ final class CompanionPanelController: NSObject, ObservableObject, NSWindowDelega
     }
 
     func syncLayoutAndPresentation(forceActivateIfNoSafari: Bool) {
+        let allowAutoAttach = !isUserHidden && autoAttachArmed && autoAttachWhenSafariActivates
         // Auto-attach is a transition, not a visibility condition that expires as
         // soon as clicking our panel deactivates Safari.
-        if !isDockedEnabled && autoAttachArmed && autoAttachWhenSafariActivates && tracker.frontmostApp == .safari {
+        if !isDockedEnabled && allowAutoAttach && tracker.frontmostApp == .safari {
             isDockedEnabled = true
             return
+        }
+        if tracker.trackedWindow != nil {
+            allowStandaloneWithoutSafariWindow = false
+        } else if forceActivateIfNoSafari {
+            allowStandaloneWithoutSafariWindow = true
         }
         let (displays, _) = SafariWindowTracker.currentDisplays()
         let mayAdjustSafari = !tracker.isSafariHidden
@@ -335,7 +420,7 @@ final class CompanionPanelController: NSObject, ObservableObject, NSWindowDelega
         if let safariWin = tracker.trackedWindow, !safariWin.isMinimized {
             fullScreenDetected = safariWin.isFullScreen
             let shouldShowOrAttach = isDockedEnabled
-                || (autoAttachArmed && autoAttachWhenSafariActivates && tracker.frontmostApp == .safari)
+                || (allowAutoAttach && tracker.frontmostApp == .safari)
 
             if mayAdjustSafari && safariWin.isFullScreen && shouldShowOrAttach && autoSplitMaximize && autoShrinkSafari {
                 if tracker.exitFullScreenIfNeeded() {
@@ -391,14 +476,15 @@ final class CompanionPanelController: NSObject, ObservableObject, NSWindowDelega
 
         let input = DockingStateInput(
             isPanelEnabled: isDockedEnabled,
-            autoAttachWhenSafariActivates: autoAttachArmed && autoAttachWhenSafariActivates,
+            autoAttachWhenSafariActivates: !isUserHidden && autoAttachArmed && autoAttachWhenSafariActivates,
             isPinnedOnTop: isPinnedOnTop,
             frontmostApp: (panel.isKeyWindow || NSApp.isActive) ? .safariPi : tracker.frontmostApp,
             isSafariRunning: tracker.isSafariRunning,
             isSafariHidden: tracker.isSafariHidden,
             hasTrackedSafariWindow: tracker.trackedWindow != nil,
             isTrackedWindowMinimized: tracker.trackedWindow?.isMinimized ?? false,
-            placementMode: placementMode
+            placementMode: placementMode,
+            allowStandaloneWithoutSafariWindow: allowStandaloneWithoutSafariWindow
         )
 
         let presentation = DockingStateMachine.evaluate(input)
@@ -459,6 +545,12 @@ final class CompanionPanelController: NSObject, ObservableObject, NSWindowDelega
     ) {
         let wasVisible = panel.isVisible
         defer { if !wasVisible && panel.isVisible { onShow?() }; if wasVisible && !panel.isVisible { onHide?() } }
+        let targetBehavior: NSWindow.CollectionBehavior = isPinnedOnTop
+            ? [.canJoinAllSpaces, .fullScreenAuxiliary]
+            : [.moveToActiveSpace, .fullScreenAuxiliary]
+        if panel.collectionBehavior != targetBehavior {
+            panel.collectionBehavior = targetBehavior
+        }
         panel.level = presentation.windowLevel == .floating ? .floating : .normal
 
         if !presentation.isVisible {
@@ -467,6 +559,7 @@ final class CompanionPanelController: NSObject, ObservableObject, NSWindowDelega
                 NSApp.activate(ignoringOtherApps: true)
                 panel.makeKeyAndOrderFront(nil)
             } else if panel.isVisible {
+                self.presentation.closePopovers()
                 panel.orderOut(nil)
             }
             return
@@ -474,7 +567,10 @@ final class CompanionPanelController: NSObject, ObservableObject, NSWindowDelega
 
         switch presentation.orderAction {
         case .orderOut:
-            if panel.isVisible { panel.orderOut(nil) }
+            if panel.isVisible {
+                self.presentation.closePopovers()
+                panel.orderOut(nil)
+            }
         case .makeKeyAndFront:
             // Do not re-key on every AX notification: it interrupts the composer
             // and popovers during an app-activation handoff.
@@ -508,20 +604,50 @@ final class CompanionPanelController: NSObject, ObservableObject, NSWindowDelega
         guard !isApplyingProgrammaticPanelFrame, panel.isVisible else { return }
         if panel.inLiveResize {
             let now = Date()
-            guard now.timeIntervalSince(lastLiveResizeSyncAt) >= 0.03 else { return }
+            guard now.timeIntervalSince(lastLiveResizeSyncAt) >= 0.05 else { return }
             lastLiveResizeSyncAt = now
+            applyLivePanelResizeToSafari()
+            return
         }
         commitPanelWidthChange()
     }
 
     func windowDidEndLiveResize(_ notification: Notification) {
         guard !isApplyingProgrammaticPanelFrame, panel.isVisible else { return }
-        commitPanelWidthChange()
+        commitPanelWidthChange(force: true)
     }
 
-    private func commitPanelWidthChange() {
+    private func applyLivePanelResizeToSafari() {
+        let clampedWidth = min(
+            max(panel.frame.width, dockingConfig.minPanelWidth),
+            dockingConfig.maxPanelWidth
+        )
+        guard abs(clampedWidth - dockingConfig.preferredPanelWidth) > 1 else { return }
+        dockingConfig.preferredPanelWidth = clampedWidth
+        automaticPanelWidth = false
+
+        guard let safariWin = tracker.trackedWindow,
+              !safariWin.isMinimized,
+              !safariWin.isFullScreen,
+              autoShrinkSafari,
+              let target = tracker.capturedTarget() else { return }
+        let (displays, _) = SafariWindowTracker.currentDisplays()
+        let plan = DockingGeometry.computeLayout(
+            safariFrame: safariWin.appKitFrame,
+            isFullScreen: safariWin.isFullScreen,
+            displays: displays,
+            config: dockingConfig
+        )
+        if let adjustedSafari = plan.adjustedSafariFrame,
+           DockingGeometry.shouldApplyFrame(current: safariWin.appKitFrame, target: adjustedSafari, tolerance: 2),
+           saveOriginalFrameIfNeeded(target: target, frame: safariWin.appKitFrame) {
+            tracker.setSafariFrameLive(adjustedSafari, for: target)
+        }
+    }
+
+    private func commitPanelWidthChange(force: Bool = false) {
         let newWidth = panel.frame.width
-        if abs(newWidth - dockingConfig.preferredPanelWidth) > 2 {
+        if force || abs(newWidth - dockingConfig.preferredPanelWidth) > 2 {
             let clampedWidth = min(
                 max(newWidth, dockingConfig.minPanelWidth),
                 dockingConfig.maxPanelWidth

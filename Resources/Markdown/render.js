@@ -20,7 +20,7 @@
  const post=value=>root.webkit?.messageHandlers?.safapiMarkdown?.postMessage(value);
  const scopedPost=(scopeKey,value)=>post(scopeKey===undefined?value:{...value,scopeKey});
  function renderMarkdownInto(element,source,options={}){
-   const doc=element.ownerDocument,scopeKey=options.scopeKey;let count=0,nodeCount=0,truncated=source.length>200000;
+   const doc=element.ownerDocument,scopeKey=options.scopeKey,isEn=options.isEn===true;let count=0,nodeCount=0,truncated=source.length>200000;
    const protectedMath=SafaPiMath.protect(String(source).slice(0,200000));
    const tokens=lexer.lexer(protectedMath.source);
    if(options.clearCopies!==false)copies.clear();
@@ -45,8 +45,8 @@
         case 'code':{
           const code=node('code',[doc.createTextNode(t.text||'')]),pre=node('pre',[code]);
           const wrapper=node('div'),bar=node('div');wrapper.className='code-block';bar.className='code-bar';
-          bar.append(doc.createTextNode(String(t.lang||'文本').slice(0,32)));
-          const copy=node('button',[doc.createTextNode('复制')]),id=String(++copySequence);copy.type='button';copy.setAttribute('aria-label','复制代码块');copies.set(id,copy);
+          bar.append(doc.createTextNode(String(t.lang||(isEn?'text':'文本')).slice(0,32)));
+          const copy=node('button',[doc.createTextNode(isEn?'Copy':'复制')]),id=String(++copySequence);copy.type='button';copy.setAttribute('aria-label',isEn?'Copy code block':'复制代码块');copies.set(id,copy);
           copy.addEventListener('click',()=>scopedPost(scopeKey,{kind:'copy',id,text:t.text||''}));bar.append(copy);wrapper.append(bar,pre);output.push(wrapper);break;
         }
         case 'list':{
@@ -70,26 +70,26 @@
             const a=node('a',child());a.href=href;a.addEventListener('click',e=>{e.preventDefault();scopedPost(scopeKey,{kind:'link',url:href});});output.push(a);
           }else output.push(node('span',child()));break;
         }
-        case 'image':output.push(doc.createTextNode(t.text?'[图像：'+decode(t.text)+']':'[图像]'));break;
+        case 'image':output.push(doc.createTextNode(t.text?(isEn?'[Image: ':'[图像：')+decode(t.text)+']':(isEn?'[Image]':'[图像]')));break;
         default:output.push(doc.createTextNode(t.raw||t.text||''));
        }
      }return output;
    }
    element.replaceChildren(...walk(tokens));SafaPiMath.restore(element,protectedMath.spans,katex);
-   if(truncated){const p=node('p',[doc.createTextNode('内容较长，这里先展示一部分。完整原文仍可复制。')]);p.className='render-note';element.append(p);}
+   if(truncated){const p=node('p',[doc.createTextNode(isEn?'Long content is partially shown here. Full text can still be copied.':'内容较长，这里先展示一部分。完整原文仍可复制。')]);p.className='render-note';element.append(p);}
    return {truncated,nodes:count,formulas:protectedMath.spans.length};
  }
- function render(element,source,fontSize=14,fontFamily){
+ function render(element,source,fontSize=14,fontFamily,language){
    element.style.fontSize=Math.max(11,Math.min(24,Number(fontSize)||14))+'px';
    if(typeof fontFamily==='string'&&fontFamily.trim()&&element.ownerDocument?.documentElement){
      element.ownerDocument.documentElement.style.setProperty('--sp-font',fontFamily);
    }
-   return renderMarkdownInto(element,source,{clearCopies:true});
+   return renderMarkdownInto(element,source,{clearCopies:true,isEn:language==='en'});
  }
 
  /* Unified multi-turn transcript renderer (webpage-like drag selection + right-edge turn rail) */
  let transcriptScopeKey=null,turnRailEl=null,turnPreviewEl=null,jumpBottomEl=null,scrollBound=false;
- let deferredPayload=null,indicatorsScheduled=false,railSignature='';
+ let deferredPayload=null,indicatorsScheduled=false,railSignature='',lastLangIsEn=false;
  let entryCache=new Map(),entryOrder=[];
  function makeEl(doc,tag,cls,text){
    const n=doc.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;
@@ -100,68 +100,69 @@
    }
    return null;
  }
- function originalCopy(doc,entry,scopeKey,label='复制全文'){
-   const button=makeEl(doc,'button',null,label),id=String(++copySequence);button.type='button';copies.set(id,button);
+ function originalCopy(doc,entry,scopeKey,isEn=false,label){
+   const button=makeEl(doc,'button',null,label||(isEn?'Copy full text':'复制全文')),id=String(++copySequence);button.type='button';copies.set(id,button);
    button.addEventListener('click',()=>scopedPost(scopeKey,{kind:'copy',id,entryId:String(entry.id||'')}));return button;
  }
- function presentationNote(doc,entry,scopeKey,art,copy=false){
+ function presentationNote(doc,entry,scopeKey,art,copy=false,isEn=false){
    if(!entry.presentationTruncated)return;
-   art.append(makeEl(doc,'p','render-note','此条仅展示部分内容，原消息保留在本机。'));
-   if(copy&&!entry.isStreaming&&entry.hasText)art.append(originalCopy(doc,entry,scopeKey));
+   art.append(makeEl(doc,'p','render-note',isEn?'Partially shown here; full message is kept on this Mac.':'此条仅展示部分内容，原消息保留在本机。'));
+   if(copy&&!entry.isStreaming&&entry.hasText)art.append(originalCopy(doc,entry,scopeKey,isEn));
  }
- function plainArticle(doc,entry,scopeKey){
+ function plainArticle(doc,entry,scopeKey,isEn=false){
    const art=makeEl(doc,'article','msg');art.dataset.entryId=String(entry.id||'');art.dataset.role=String(entry.role||'assistant');
    const extras=[...(entry.toolFailures||[]),entry.errorMessage||''].filter(Boolean);
    art.append(makeEl(doc,'p','msg-user-text',[entry.text||entry.markdown||'',...extras].filter(Boolean).join('\n\n')));
-   art.append(makeEl(doc,'p','render-note','长对话的复杂内容以连续纯文本展示，仍可划选复制。'));
-   presentationNote(doc,entry,scopeKey,art);
+   art.append(makeEl(doc,'p','render-note',isEn?'Complex messages in long threads are shown as plain text; text selection still works.':'长对话的复杂内容以连续纯文本展示，仍可划选复制。'));
+   presentationNote(doc,entry,scopeKey,art,false,isEn);
    if(entry.navigationGroup&&entry.copyEntries?.length){
      const actions=makeEl(doc,'div','msg-actions'),pick=makeEl(doc,'select');
-     pick.setAttribute('aria-label','选择本组原消息');
+     pick.setAttribute('aria-label',isEn?'Choose original message in group':'选择本组原消息');
      for(const row of entry.copyEntries){const option=makeEl(doc,'option',null,row.label);option.value=row.id;pick.append(option);}
-     const button=makeEl(doc,'button',null,'复制全文'),id=String(++copySequence);button.type='button';copies.set(id,button);
+     const button=makeEl(doc,'button',null,isEn?'Copy full text':'复制全文'),id=String(++copySequence);button.type='button';copies.set(id,button);
      button.addEventListener('click',()=>{if(pick.value)scopedPost(scopeKey,{kind:'copy',id,entryId:pick.value});});
      actions.append(pick,button);art.append(actions);
-   }else if(!entry.navigationGroup&&!entry.isStreaming&&(entry.hasText??Boolean(entry.plainText||entry.markdown)))art.append(originalCopy(doc,entry,scopeKey));
+   }else if(!entry.navigationGroup&&!entry.isStreaming&&(entry.hasText??Boolean(entry.plainText||entry.markdown)))art.append(originalCopy(doc,entry,scopeKey,isEn));
    return art;
  }
- function buildMessageActions(doc,entry,scopeKey,titles){
+ function buildMessageActions(doc,entry,scopeKey,titles,isEn=false){
    const actions=makeEl(doc,'div','msg-actions');
-   const copyBtn=makeEl(doc,'button',null,'复制'),copyId=String(++copySequence);
+   const copyBtn=makeEl(doc,'button',null,isEn?'Copy':'复制'),copyId=String(++copySequence);
    copyBtn.type='button';copyBtn.title=titles.copy;copyBtn.setAttribute('aria-label',titles.copy);copies.set(copyId,copyBtn);
    copyBtn.addEventListener('click',()=>scopedPost(scopeKey,{kind:'copy',id:copyId,entryId:String(entry.id||'')}));
-   const quoteBtn=makeEl(doc,'button',null,'引用');
-   quoteBtn.type='button';quoteBtn.title='引用此条消息';quoteBtn.setAttribute('aria-label','引用此条消息');
+   const quoteBtn=makeEl(doc,'button',null,isEn?'Quote':'引用');
+   const quoteTitle=isEn?'Quote this message':'引用此条消息';
+   quoteBtn.type='button';quoteBtn.title=quoteTitle;quoteBtn.setAttribute('aria-label',quoteTitle);
    quoteBtn.addEventListener('click',()=>scopedPost(scopeKey,{kind:'quote',entryId:String(entry.id||'')}));
-   const colBtn=makeEl(doc,'button',null,entry.collapsed?'展开':'折叠');
+   const colBtn=makeEl(doc,'button',null,entry.collapsed?(isEn?'Expand':'展开'):(isEn?'Collapse':'折叠'));
    const colLabel=entry.collapsed?titles.expand:titles.collapse;
    colBtn.type='button';colBtn.title=colLabel;colBtn.setAttribute('aria-label',colLabel);
    colBtn.addEventListener('click',()=>scopedPost(scopeKey,{kind:'toggleCollapse',entryId:String(entry.id||'')}));
    actions.append(copyBtn,quoteBtn,colBtn);
    return actions;
  }
- function buildEntryArticle(doc,entry,showProcessRecords,scopeKey){
-   if(entry.forcePlaintext)return plainArticle(doc,entry,scopeKey);
+ function buildEntryArticle(doc,entry,showProcessRecords,scopeKey,isEn=false){
+   if(entry.forcePlaintext)return plainArticle(doc,entry,scopeKey,isEn);
    const art=makeEl(doc,'article','msg');
    art.dataset.entryId=String(entry.id||'');
    art.dataset.role=String(entry.role||'assistant');
    if(entry.severity)art.dataset.severity=String(entry.severity);
    if(entry.role==='notice'){
      art.textContent=String(entry.text||'');
-     presentationNote(doc,entry,scopeKey,art,true);
+     presentationNote(doc,entry,scopeKey,art,true,isEn);
      return art;
    }
    if(entry.role==='user'){
      const userHasText=entry.hasText??Boolean(entry.text);
      const head=makeEl(doc,'div','msg-head');
-     head.append(makeEl(doc,'span','msg-author','你'));
+     head.append(makeEl(doc,'span','msg-author',isEn?'You':'你'));
      head.append(makeEl(doc,'span','msg-spacer'));
      if(userHasText){
-       head.append(buildMessageActions(doc,entry,scopeKey,{copy:'复制消息',expand:'展开这条消息',collapse:'折叠这条消息'}));
+       head.append(buildMessageActions(doc,entry,scopeKey,{copy:isEn?'Copy message':'复制消息',expand:isEn?'Expand this message':'展开这条消息',collapse:isEn?'Collapse this message':'折叠这条消息'},isEn));
      }
      art.append(head);
      if(entry.collapsed){
-       art.append(makeEl(doc,'p','msg-collapsed','消息已折叠'));
+       art.append(makeEl(doc,'p','msg-collapsed',isEn?'Message collapsed':'消息已折叠'));
      }else{
        if(Array.isArray(entry.attachments)&&entry.attachments.length){
          const wrap=makeEl(doc,'div','msg-attachments');
@@ -170,7 +171,7 @@
        }
        art.append(makeEl(doc,'p','msg-user-text',String(entry.text||'')));
      }
-     presentationNote(doc,entry,scopeKey,art,true);
+     presentationNote(doc,entry,scopeKey,art,true,isEn);
      return art;
    }
    const head=makeEl(doc,'div','msg-head');
@@ -178,12 +179,12 @@
    if(entry.modelName&&entry.modelName!=='unknown')head.append(makeEl(doc,'span','msg-model',String(entry.modelName)));
    head.append(makeEl(doc,'span','msg-spacer'));
    if(!entry.isStreaming&&(entry.hasText??Boolean(entry.plainText||entry.markdown))){
-     head.append(buildMessageActions(doc,entry,scopeKey,{copy:'复制回答',expand:'展开这条回答',collapse:'折叠这条回答'}));
+     head.append(buildMessageActions(doc,entry,scopeKey,{copy:isEn?'Copy response':'复制回答',expand:isEn?'Expand this response':'展开这条回答',collapse:isEn?'Collapse this response':'折叠这条回答'},isEn));
    }
    art.append(head);
    if(showProcessRecords&&Array.isArray(entry.processBlocks)&&entry.processBlocks.length){
      const details=makeEl(doc,'details','msg-process');
-     details.append(makeEl(doc,'summary',null,String(entry.processSummary||'过程记录')));
+     details.append(makeEl(doc,'summary',null,String(entry.processSummary||(isEn?'Process records':'过程记录'))));
      for(const blk of entry.processBlocks){
        const item=makeEl(doc,'div','msg-process-item');
        item.append(makeEl(doc,'div','msg-process-title',String(blk.title||'')));
@@ -198,14 +199,14 @@
      }
    }
    if(entry.collapsed){
-     art.append(makeEl(doc,'p','msg-collapsed','回答已折叠'));
+     art.append(makeEl(doc,'p','msg-collapsed',isEn?'Response collapsed':'回答已折叠'));
    }else if(entry.markdown){
      const body=makeEl(doc,'div','msg-body');
-     try{renderMarkdownInto(body,String(entry.markdown),{clearCopies:false,scopeKey});}
+     try{renderMarkdownInto(body,String(entry.markdown),{clearCopies:false,scopeKey,isEn});}
      catch{body.textContent=String(entry.markdown);}
      art.append(body);
    }
-   presentationNote(doc,entry,scopeKey,art);
+   presentationNote(doc,entry,scopeKey,art,false,isEn);
    if(entry.errorMessage){
      art.append(makeEl(doc,'div','msg-error',String(entry.errorMessage)));
    }
@@ -214,23 +215,26 @@
    }
    return art;
  }
- function ensureTranscriptChrome(scroller){
+ function ensureTranscriptChrome(scroller,isEn=false){
    const doc=scroller.ownerDocument;
    doc.documentElement.classList.add('transcript-mode');
    doc.body.classList.add('transcript-mode');
    scroller.classList.add('transcript-scroller');
    if(!turnRailEl||!turnRailEl.isConnected){
-     turnRailEl=makeEl(doc,'nav','turn-rail');turnRailEl.setAttribute('aria-label','对话快速跳转');
+     turnRailEl=makeEl(doc,'nav','turn-rail');
      doc.body.append(turnRailEl);
    }
+   turnRailEl.setAttribute('aria-label',isEn?'Jump to conversation turn':'对话快速跳转');
    if(!turnPreviewEl||!turnPreviewEl.isConnected){
      turnPreviewEl=makeEl(doc,'div','turn-preview');turnPreviewEl.hidden=true;
      doc.body.append(turnPreviewEl);
    }
    if(!jumpBottomEl||!jumpBottomEl.isConnected){
-     jumpBottomEl=makeEl(doc,'button','jump-bottom','回到底部');jumpBottomEl.type='button';jumpBottomEl.hidden=true;
+     jumpBottomEl=makeEl(doc,'button','jump-bottom',isEn?'Bottom':'回到底部');jumpBottomEl.type='button';jumpBottomEl.hidden=true;
      jumpBottomEl.addEventListener('click',()=>{scroller.scrollTop=scroller.scrollHeight;updateScrollIndicators(scroller);});
      doc.body.append(jumpBottomEl);
+   }else{
+     jumpBottomEl.textContent=isEn?'Bottom':'回到底部';
    }
    if(!scrollBound){
      scrollBound=true;
@@ -262,19 +266,19 @@
    if(gap<24)activeId=ticks[ticks.length-1].dataset.targetId;
    for(const tick of ticks)tick.classList.toggle('active',tick.dataset.targetId===activeId);
  }
- function rebuildTurnRail(scroller,entries){
+ function rebuildTurnRail(scroller,entries,isEn=false){
    if(!turnRailEl||!turnPreviewEl)return;
    const doc=scroller.ownerDocument;
    const turns=[];
    for(const e of entries){
      if(e.role==='user'){
-       turns.push({id:String(e.id),preview:String(e.text||'').replace(/\s+/g,' ').trim()||'新提问'});
+       turns.push({id:String(e.id),preview:String(e.text||'').replace(/\s+/g,' ').trim()||(isEn?'New question':'新提问')});
      }else if(e.role==='assistant'&&(!turns.length||e.isPreparedIntro||e.navigationGroup)){
        const txt=String(e.plainText||e.markdown||'').replace(/\s+/g,' ').trim();
-       if(txt)turns.push({id:String(e.id),preview:txt,unit:e.navigationGroup?'组':'轮'});
+       if(txt)turns.push({id:String(e.id),preview:txt,unit:e.navigationGroup?(isEn?'group':'组'):(isEn?'turn':'轮')});
      }
    }
-   const signature=JSON.stringify(turns);
+   const signature=JSON.stringify([isEn?'en':'zh',turns]);
    if(signature===railSignature)return;
    railSignature=signature;turnPreviewEl.hidden=true;
    if(turns.length<2){turnRailEl.replaceChildren();turnRailEl.hidden=true;return;}
@@ -286,10 +290,13 @@
      const range=last>idx+1?String(idx+1)+'–'+last:String(idx+1);
      const btn=makeEl(doc,'button','turn-tick');btn.type='button';btn.dataset.targetId=turn.id;
      const snippet=turn.preview.slice(0,32)+(turn.preview.length>32?'…':'');
-     btn.setAttribute('aria-label','跳到第 '+range+' '+(turn.unit||'轮')+'：'+snippet);
+     const defaultUnit=isEn?'turn':'轮';
+     const ariaText=isEn?('Jump to '+(turn.unit||defaultUnit)+' '+range+': '+snippet):('跳到第 '+range+' '+(turn.unit||defaultUnit)+'：'+snippet);
+     const badgeText=isEn?((turn.unit==='group'?'Group ':'Turn ')+range):('第 '+range+' '+(turn.unit||defaultUnit));
+     btn.setAttribute('aria-label',ariaText);
      btn.append(makeEl(doc,'span','tick-bar'));
      btn.addEventListener('mouseenter',()=>{
-       turnPreviewEl.replaceChildren(makeEl(doc,'span','turn-preview-index','第 '+range+' '+(turn.unit||'轮')),doc.createTextNode(snippet));
+       turnPreviewEl.replaceChildren(makeEl(doc,'span','turn-preview-index',badgeText),doc.createTextNode(snippet));
        const rect=btn.getBoundingClientRect();
        const top=Math.max(8,Math.min((root.innerHeight||600)-38,rect.top-6));
        turnPreviewEl.style.top=top+'px';turnPreviewEl.hidden=false;
@@ -324,6 +331,22 @@
    const budgetSignature=JSON.stringify([text.length,markdown.length,modelName.length,attachments.map(v=>v.length),processBlocks.map(b=>[b.title.length,b.text.length]),toolFailures.map(v=>v.length),errorMessage.length,truncated]);
    return {...rest,text,markdown,modelName,attachments,processBlocks,toolFailures,errorMessage,presentationTruncated:truncated,budgetSignature};
  }
+ function syncThinkingStatus(list,doc,liveActivity){
+   const label=String(liveActivity||'').trim();
+   const existingEl=Array.from(list.children).find(c=>c.classList?.contains('msg-thinking-status'));
+   if(!label){if(existingEl)existingEl.remove();return false;}
+   if(existingEl){
+     const span=existingEl.querySelector('.msg-thinking-label');
+     if(span&&span.textContent!==label)span.textContent=label;
+     if(list.lastElementChild!==existingEl)list.append(existingEl);
+     return false;
+   }
+   const row=makeEl(doc,'div','msg-thinking-status');
+   row.setAttribute('role','status');row.setAttribute('aria-live','polite');
+   row.append(makeEl(doc,'span','msg-thinking-spinner'),makeEl(doc,'span','msg-thinking-label',label));
+   list.append(row);
+   return true;
+ }
  function renderTranscript(scroller,payload){
    if(payload.patch){
      if(payload.scopeKey!==transcriptScopeKey)return {ignored:true};
@@ -340,8 +363,9 @@
      entryOrder=incoming.map(e=>String(e.id));
      payload={...payload,entries:entryOrder.map(id=>entryCache.get(id))};
    }
-   const doc=scroller.ownerDocument;
-   ensureTranscriptChrome(scroller);
+   const doc=scroller.ownerDocument,isEn=payload.language==='en';
+   lastLangIsEn=isEn;
+   ensureTranscriptChrome(scroller,isEn);
    const size=Math.max(11,Math.min(24,Number(payload.fontSize)||14));
    scroller.style.fontSize=size+'px';
    if(typeof payload.fontFamily==='string'&&payload.fontFamily.trim()){
@@ -363,11 +387,11 @@
      const size=Math.ceil(entries.length/500),groups=[];
      for(let i=0;i<entries.length;i+=size){
        const chunk=entries.slice(i,i+size);
-       const text=chunk.map(e=>(e.role==='user'?'你':e.role==='notice'?'提示':'SafaPi')+'：\n'+[e.text||e.markdown||'',...(payload.showProcessRecords?(e.processBlocks||[]).map(b=>b.title+'：'+b.text):[]),...(e.toolFailures||[]),e.errorMessage||''].filter(Boolean).join('\n')).join('\n\n');
-       groups.push({id:chunk[0].id,role:'assistant',markdown:'对话记录 '+(i+1)+'–'+(i+chunk.length)+'\n\n'+text,
+       const text=chunk.map(e=>(e.role==='user'?(isEn?'You':'你'):e.role==='notice'?(isEn?'Notice':'提示'):'SafaPi')+(isEn?':\n':'：\n')+[e.text||e.markdown||'',...(payload.showProcessRecords?(e.processBlocks||[]).map(b=>b.title+(isEn?': ':'：')+b.text):[]),...(e.toolFailures||[]),e.errorMessage||''].filter(Boolean).join('\n')).join('\n\n');
+       groups.push({id:chunk[0].id,role:'assistant',markdown:(isEn?'Thread ':'对话记录 ')+(i+1)+'–'+(i+chunk.length)+'\n\n'+text,
          revisionKey:chunk.map(e=>e.revision||JSON.stringify(e)).join(':'),navigationGroup:true,forcePlaintext:true,
          presentationTruncated:chunk.some(e=>e.presentationTruncated),
-         copyEntries:chunk.flatMap((e,j)=>!e.isStreaming&&(e.hasText??Boolean(e.text||e.markdown))?[{id:String(e.id),label:'第 '+(i+j+1)+' 条 '+(e.role==='user'?'你的消息':'回复')}]:[])});
+         copyEntries:chunk.flatMap((e,j)=>!e.isStreaming&&(e.hasText??Boolean(e.text||e.markdown))?[{id:String(e.id),label:isEn?('#'+(i+j+1)+' '+(e.role==='user'?'Your message':'Reply')):('第 '+(i+j+1)+' 条 '+(e.role==='user'?'你的消息':'回复'))}]:[])});
      }
      entries=groups;
    }
@@ -379,11 +403,15 @@
      }
    }
    if(!entries.length){
+     const prevStatus=Array.from(list.children).find(c=>c.classList?.contains('msg-thinking-status'));
      const empty=makeEl(doc,'div','msg-empty');
-     empty.append(makeEl(doc,'p',null,String(payload.emptyMessage||'直接输入问题，SafaPi 会结合你当前的 Safari 标签与页面内容回答。')));
+     empty.append(makeEl(doc,'p',null,String(payload.emptyMessage||(isEn?'Read anything, ask anything. Want the gist, key takeaways, or a plain breakdown? Just ask.':'逛到哪，聊到哪。想看总结、划重点，或者有哪段没看懂，直接问我就行。'))));
      if(payload.emptyWarning)empty.append(makeEl(doc,'p','msg-empty-warn',String(payload.emptyWarning)));
      list.replaceChildren(empty);
-     rebuildTurnRail(scroller,[]);
+     if(prevStatus&&String(payload.liveActivity||'').trim())list.append(prevStatus);
+     const thinkingInserted=syncThinkingStatus(list,doc,payload.liveActivity);
+     if(firstRender||scopeChanged||thinkingInserted)scroller.scrollTop=scroller.scrollHeight;
+     rebuildTurnRail(scroller,[],isEn);
      updateScrollIndicators(scroller);
      return {rendered:0,turns:0};
    }
@@ -397,17 +425,17 @@
    entries.forEach((entry,index)=>{
      const id=String(entry.id||('idx-'+index));
      keepIds.add(id);
-     const sig=JSON.stringify([payload.scopeKey,entry.budgetSignature,entry.revisionKey||(entry.revision>0?entry.revision:entry),Boolean(payload.showProcessRecords)]);
+     const sig=JSON.stringify([payload.scopeKey,isEn?'en':'zh',entry.budgetSignature,entry.revisionKey||(entry.revision>0?entry.revision:entry),Boolean(payload.showProcessRecords)]);
      let node=existing.get(id);
      if(node&&node._safapiSig!==sig&&hasSelection&&selection.rangeCount&&selection.getRangeAt(0).intersectsNode(node)){
        deferredPayload=payload;
      }else if(!node||node._safapiSig!==sig){
        const retired=node?1+node.querySelectorAll('*').length:0;
-       let fresh=buildEntryArticle(doc,entry,Boolean(payload.showProcessRecords),payload.scopeKey);
+       let fresh=buildEntryArticle(doc,entry,Boolean(payload.showProcessRecords),payload.scopeKey,isEn);
        let freshNodes=1+fresh.querySelectorAll('*').length;
        // Reserve a small plain-text article for each remaining turn; total mounted content <=80,000 elements.
        if(mountedNodes-retired+freshNodes>80000-7*(entries.length-index-1)){
-         fresh=plainArticle(doc,entry,payload.scopeKey);freshNodes=1+fresh.querySelectorAll('*').length;
+         fresh=plainArticle(doc,entry,payload.scopeKey,isEn);freshNodes=1+fresh.querySelectorAll('*').length;
        }
        mountedNodes+=freshNodes-retired;
        fresh._safapiSig=sig;
@@ -419,13 +447,15 @@
      if(currentAt!==node)list.insertBefore(node,currentAt||null);
    });
    for(const child of Array.from(list.children)){
+     if(child.classList?.contains('msg-thinking-status'))continue;
      if(!child.dataset?.entryId||!keepIds.has(child.dataset.entryId))child.remove();
    }
+   const thinkingInserted=syncThinkingStatus(list,doc,payload.liveActivity);
    for(const [k,el] of copies)if(!el.isConnected)copies.delete(k);
-   rebuildTurnRail(scroller,entries);
+   rebuildTurnRail(scroller,entries,isEn);
    // Loading/switching a conversation or submitting a brand-new user turn shows the latest turn.
    // Same-scope assistant streaming NEVER follows the growing bottom, even when the reader was at the bottom.
-   if(firstRender||scopeChanged||appendedNewUser){scroller.scrollTop=scroller.scrollHeight;}
+   if(firstRender||scopeChanged||appendedNewUser||(thinkingInserted&&scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<120)){scroller.scrollTop=scroller.scrollHeight;}
    else if(visibleAnchor&&anchorY!==undefined){
      const anchor=visibleAnchor.isConnected?visibleAnchor:findArticle(scroller,visibleAnchor.dataset.entryId);
      const shift=anchor?anchor.getBoundingClientRect().top-anchorY:0;
@@ -436,13 +466,13 @@
  }
 
  root.SafaPiMarkdown={render,renderTranscript,safeLink};
- root.safapiCopyResult=id=>{const button=copies.get(String(id));if(button){const orig=button.textContent;button.textContent='已复制';button.classList.add('copied');setTimeout(()=>{if(button.isConnected){button.textContent=orig==='已复制'?'复制':orig;button.classList.remove('copied');}},1400);}};
+ root.safapiCopyResult=id=>{const button=copies.get(String(id));if(button){const orig=button.textContent,copied=lastLangIsEn?'Copied':'已复制',copyText=lastLangIsEn?'Copy':'复制';button.textContent=copied;button.classList.add('copied');setTimeout(()=>{if(button.isConnected){button.textContent=orig===copied?copyText:orig;button.classList.remove('copied');}},1400);}};
  let pending=null,scheduled=false;
  root.safapiRender=payload=>{
    pending=payload;if(scheduled)return;scheduled=true;
    requestAnimationFrame(()=>{
      scheduled=false;const value=pending;pending=null;
-     try{render(document.getElementById('content'),value.source,value.fontSize,value.fontFamily);report();}
+     try{render(document.getElementById('content'),value.source,value.fontSize,value.fontFamily,value.language);report();}
      catch{document.getElementById('content').textContent=value.source;report();}
    });
  };

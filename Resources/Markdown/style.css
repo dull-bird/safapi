@@ -201,3 +201,21 @@ article.msg[data-role="user"] .msg-author { color: var(--sp-muted); font-weight:
 }
 .jump-bottom:hover { background: var(--sp-tint); }
 .jump-bottom[hidden] { display: none; }
+
+.msg-thinking-status {
+  display: inline-flex; align-items: center; gap: 8px; align-self: flex-start;
+  margin-top: 2px; padding: 6px 12px; border-radius: 999px;
+  background: var(--sp-tint); border: 1px solid var(--sp-line);
+  color: var(--sp-muted); font-size: .86em; line-height: 1.35;
+  user-select: none; -webkit-user-select: none;
+}
+.msg-thinking-spinner {
+  width: 12px; height: 12px; border-radius: 50%; flex: none;
+  border: 1.75px solid color-mix(in srgb, var(--sp-accent) 22%, transparent);
+  border-top-color: var(--sp-accent);
+  animation: safapi-spin 780ms linear infinite;
+}
+.msg-thinking-label { color: var(--sp-muted); }
+@keyframes safapi-spin {
+  to { transform: rotate(360deg); }
+}

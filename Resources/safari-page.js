@@ -22,17 +22,171 @@
     state = {schemaVersion:4, document, documentId: crypto.randomUUID(), nodes: new Map(), ids: new WeakMap(), sequence: 0};
     Object.defineProperty(window, key, {value: state, configurable: true});
   }
+  if (request.lang === 'en' || request.lang === 'zh') state.lang = request.lang;
+  const pageIsEn = (request.lang || state.lang) === 'en';
+  const SITE_ADAPTERS = [];
+  const hostMatches = (host, domain) => host === domain || host.endsWith('.' + domain);
+  const registerSiteAdapter = adapter => {
+    if (!adapter || typeof adapter.id !== 'string' || !Array.isArray(adapter.hosts) || !adapter.hosts.length) return;
+    SITE_ADAPTERS.push(Object.freeze(adapter));
+  };
+  const activeSiteAdapter = () => {
+    const host = location.hostname.toLowerCase();
+    return SITE_ADAPTERS.find(a => a.hosts.some(d => hostMatches(host, d))) || null;
+  };
+
+  registerSiteAdapter({
+    id: 'bilibili',
+    hosts: ['bilibili.com'],
+    ignoreTextTracks: false,
+    findVideo: loc => /^\/video\/BV[A-Za-z0-9]{10}\/?$/.test(loc.pathname)
+      ? document.querySelector('.bpx-player-video-wrap video,.bilibili-player-video video')
+      : null,
+    authorIdentity: u => (u.hostname === 'space.bilibili.com' && /^\/[0-9]{1,32}\/?$/.test(u.pathname))
+      ? { id: u.pathname.replaceAll('/', ''), url: u.origin + u.pathname }
+      : null,
+    learningSelectors: {
+      desc: '.video-desc-container .desc-info-text,.video-desc .desc-info-text,#v_desc .info,.basic-desc-info',
+      title: 'h1.video-title',
+      owner: '.up-info-container .up-name[href],.up-info--right .up-name[href],#v_upinfo .up-name[href]',
+      comments: '.reply-list .reply-item,.comment-list .reply-item',
+      commentUser: '.user-info a.user-name[href],.user a.name[href]',
+      commentBody: '.reply-content',
+    },
+    extractCaptions: async ({ c, plain, normalize, fetchText, wbiSign }) => {
+      const bvid = location.pathname.match(/\/video\/(BV[A-Za-z0-9]{10})(?:\/|$)/)?.[1] || new URL(location.href).searchParams.get('bvid');
+      if (!/^BV[A-Za-z0-9]{10}$/.test(bvid || '')) throw new Error('未识别视频 ID');
+      const part = Number(new URL(location.href).searchParams.get('p') || 1);
+      if (!Number.isInteger(part) || part < 1 || part > 1000) throw new Error('无效分 P');
+      const meta = JSON.parse(await fetchText('https://api.bilibili.com/x/web-interface/view?bvid=' + encodeURIComponent(bvid), 'api'));
+      if (meta.code !== 0 || !meta.data) throw new Error('视频元数据不可用');
+      const aid = Number(meta.data.aid);
+      const cid = Number(meta.data.pages?.find(p => p.page === part)?.cid ?? (part === 1 ? meta.data.cid : NaN));
+      if (!Number.isSafeInteger(aid) || aid < 1 || !Number.isSafeInteger(cid) || cid < 1) throw new Error('分 P 不存在');
+      const player = JSON.parse(await fetchText('https://api.bilibili.com/x/player/wbi/v2?aid=' + aid + '&cid=' + cid, 'api'));
+      if (player.code !== 0 || !player.data) throw new Error('字幕轨道不可用');
+      c.chapters = (player.data.view_points || []).filter(p => p.type === 2 && Number.isFinite(p.from) && p.from >= 0).slice(0, 40).map(p => ({ start: p.from, text: plain(p.content) }));
+      c.needLogin = !!player.data.need_login_subtitle;
+      let tracks = (player.data.subtitle?.subtitles || []).filter(t => typeof t?.subtitle_url === 'string' && t.subtitle_url.trim());
+      if (!tracks.length) {
+        const metaTracks = (meta.data.subtitle?.list || []).filter(t => typeof t?.subtitle_url === 'string' && t.subtitle_url.trim());
+        if (metaTracks.length) tracks = metaTracks;
+      }
+      if (!tracks.length && window.__INITIAL_STATE__?.videoData?.bvid === bvid) {
+        const initTracks = (window.__INITIAL_STATE__.videoData.subtitle?.list || []).filter(t => typeof t?.subtitle_url === 'string' && t.subtitle_url.trim());
+        if (initTracks.length) tracks = initTracks;
+      }
+      if (!tracks.length) {
+        const signed = await wbiSign({ aid, bvid, cid });
+        if (signed) {
+          try {
+            const sp = JSON.parse(await fetchText('https://api.bilibili.com/x/player/wbi/v2?' + signed, 'api'));
+            if (sp?.data) {
+              if (!c.chapters.length) c.chapters = (sp.data.view_points || []).filter(p => p.type === 2 && Number.isFinite(p.from) && p.from >= 0).slice(0, 40).map(p => ({ start: p.from, text: plain(p.content) }));
+              c.needLogin = c.needLogin || !!sp.data.need_login_subtitle;
+              const st = (sp.data.subtitle?.subtitles || []).filter(t => typeof t?.subtitle_url === 'string' && t.subtitle_url.trim());
+              if (st.length) tracks = st;
+            }
+          } catch {}
+        }
+      }
+      if (!tracks.length) {
+        try {
+          const p2 = JSON.parse(await fetchText('https://api.bilibili.com/x/player/v2?aid=' + aid + '&cid=' + cid, 'api'));
+          if (p2?.data) {
+            c.needLogin = c.needLogin || !!p2.data.need_login_subtitle;
+            const p2t = (p2.data.subtitle?.subtitles || []).filter(t => typeof t?.subtitle_url === 'string' && t.subtitle_url.trim());
+            if (p2t.length) tracks = p2t;
+          }
+        } catch {}
+      }
+      const track = tracks.find(t => /^zh(?:$|[-_])/i.test(t.lan || '')) || tracks.find(t => /^ai-zh/i.test(t.lan || '')) || tracks.find(t => /^en(?:$|[-_])/i.test(t.lan || '')) || tracks.find(t => /^ai-en/i.test(t.lan || '')) || tracks[0];
+      if (!track) {
+        if (c.chapters.length) { c.source = 'Bilibili chapters'; return []; }
+        throw new Error(c.needLogin ? '需要登录 B 站账号才能读取此视频的 AI 字幕' : '此视频暂无可访问字幕');
+      }
+      c.trackLabel = String(track.lan_doc || track.lan || '').slice(0, 60);
+      const subtitles = JSON.parse(await fetchText(track.subtitle_url, 'subtitle'));
+      c.source = 'Bilibili existing subtitles';
+      return normalize((subtitles.body || []).map(r => ({ start: r.from, end: r.to, text: r.content })));
+    },
+  });
+
+  registerSiteAdapter({
+    id: 'youtube',
+    hosts: ['youtube.com'],
+    ignoreTextTracks: true,
+    findVideo: loc => {
+      const path = loc.pathname;
+      if (!(path === '/watch' && /^[A-Za-z0-9_-]{11}$/.test(new URL(loc.href).searchParams.get('v') || '')) && !/^\/shorts\/[A-Za-z0-9_-]{11}\/?$/.test(path)) return null;
+      return document.querySelector(path.startsWith('/shorts/') ? 'ytd-reel-video-renderer[is-active] video' : '#movie_player video');
+    },
+    authorIdentity: u => (['youtube.com', 'www.youtube.com'].includes(u.hostname) && /^\/(?:channel\/[A-Za-z0-9_-]{8,64}|@[A-Za-z0-9._-]{1,80})\/?$/.test(u.pathname))
+      ? { id: u.pathname.replace(/\/$/, ''), url: u.origin + u.pathname }
+      : null,
+    learningSelectors: {
+      desc: '#description-inline-expander,#description.ytd-watch-metadata',
+      title: 'h1.ytd-watch-metadata',
+      owner: 'ytd-video-owner-renderer #channel-name a[href]',
+      comments: 'ytd-comment-thread-renderer',
+      commentUser: '#author-text[href]',
+      commentBody: '#content-text',
+    },
+    extractCaptions: async ({ c, normalize, safeURL, fetchText }) => {
+      const videoId = new URL(location.href).searchParams.get('v') || location.pathname.match(/^\/(?:shorts|embed)\/([\w-]+)/)?.[1];
+      const candidates = [document.getElementById('movie_player')?.getPlayerResponse?.(), document.querySelector('ytd-watch-flexy')?.playerData, document.querySelector('ytd-app')?.data?.playerResponse, window.ytInitialPlayerResponse];
+      const response = candidates.find(r => r?.videoDetails?.videoId === videoId);
+      if (!videoId || !response) throw new Error('播放器与当前视频尚未一致');
+      const tracks = response?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
+      const track = tracks.find(t => !t.kind && /^zh/i.test(t.languageCode || '')) || tracks.find(t => /^zh/i.test(t.languageCode || '')) || tracks.find(t => !t.kind && /^en/i.test(t.languageCode || '')) || tracks.find(t => /^en/i.test(t.languageCode || '')) || tracks[0];
+      if (!track?.baseUrl) throw new Error('此视频无可访问字幕');
+      c.trackLabel = String(track.name?.simpleText || track.languageCode || '').slice(0, 60);
+      const parseJson3 = raw => { try { const d = JSON.parse(raw); return normalize((d?.events || []).filter(e => e.segs).map(e => ({ start: e.tStartMs / 1000, end: (e.tStartMs + (e.dDurationMs || 0)) / 1000, text: e.segs.map(s => s.utf8 || '').join('') }))); } catch { return []; } };
+      const address = new URL(safeURL(track.baseUrl, 'subtitle')); address.searchParams.set('fmt', 'json3');
+      let cues = parseJson3(await fetchText(address.href, 'subtitle'));
+      if (!cues.length && typeof performance?.getEntriesByType === 'function') {
+        const findPot = () => { const entries = performance.getEntriesByType('resource') || []; for (let i = entries.length - 1; i >= 0; i--) { try { const u = new URL(entries[i].name); const h = u.hostname.toLowerCase(); if ((h === 'youtube.com' || h.endsWith('.youtube.com')) && u.pathname === '/api/timedtext' && u.searchParams.get('v') === videoId && u.searchParams.get('pot')) return u.href; } catch {} } return null; };
+        let potURL = findPot();
+        if (!potURL) {
+          const ccBtn = document.querySelector('.ytp-subtitles-button');
+          if (ccBtn && typeof ccBtn.click === 'function') {
+            const wasPressed = ccBtn.getAttribute('aria-pressed') === 'true';
+            const wait = ms => new Promise(r => { const t = setTimeout(r, ms); c.controller.signal.addEventListener('abort', () => { clearTimeout(t); r(); }, { once: true }); });
+            ccBtn.click();
+            await wait(wasPressed ? 300 : 850);
+            if (!c.controller.signal.aborted) {
+              ccBtn.click();
+              if (wasPressed) await wait(800);
+            }
+            potURL = findPot();
+          }
+        }
+        if (potURL && !c.controller.signal.aborted) {
+          const pu = new URL(safeURL(potURL, 'subtitle')); pu.searchParams.set('fmt', 'json3');
+          const matchedTrack = tracks.find(t => t.languageCode === pu.searchParams.get('lang'));
+          if (matchedTrack) c.trackLabel = String(matchedTrack.name?.simpleText || matchedTrack.languageCode || '').slice(0, 60);
+          cues = parseJson3(await fetchText(pu.href, 'subtitle'));
+        }
+      }
+      if (!cues.length) throw new Error('此视频无可访问字幕');
+      c.source = 'YouTube existing captions';
+      return cues;
+    },
+  });
+
+  if (request.operation === 'list_site_adapters') {
+    return JSON.stringify({
+      url: location.href,
+      adapters: SITE_ADAPTERS.map(a => ({ id: a.id, hosts: [...a.hosts] })),
+      activeAdapterId: activeSiteAdapter()?.id || null,
+    });
+  }
+
   // Metadata-only host probe: no body, geometry, captions, network or model work.
   const playbackVideo = () => {
+    const adapter = activeSiteAdapter();
+    if (adapter?.findVideo) return adapter.findVideo(location);
     const host=location.hostname.toLowerCase(),path=location.pathname;
-    if(host==='bilibili.com'||host.endsWith('.bilibili.com')) {
-      if(!/^\/video\/BV[A-Za-z0-9]{10}\/?$/.test(path))return null;
-      return document.querySelector('.bpx-player-video-wrap video,.bilibili-player-video video');
-    }
-    if(host==='youtube.com'||host.endsWith('.youtube.com')) {
-      if(!(path==='/watch'&&/^[A-Za-z0-9_-]{11}$/.test(new URL(location.href).searchParams.get('v')||''))&&!/^\/shorts\/[A-Za-z0-9_-]{11}\/?$/.test(path))return null;
-      return document.querySelector(path.startsWith('/shorts/')?'ytd-reel-video-renderer[is-active] video':'#movie_player video');
-    }
     if(host==='youtu.be'||host.endsWith('.youtu.be')||path==='/'||/(?:^|\/)(?:feed|feeds|home|following|follow|recommend|recommendations|preview|search|results)(?:\/|$)/i.test(path))return null;
     return request.allowGeneric===true ? document.querySelector('video') : null;
   };
@@ -48,7 +202,7 @@
     if(location.href!==expected.url||state.documentId!==expected.documentId||!video||source!==expected.source||(expected.playerID&&playerID(video)!==expected.playerID))throw new Error('视频来源已变化，未读取新页面内容');
   };
   // Fail BEFORE body traversal, caption requests or timeline creation, not only after returning data.
-  if(['prepare_reading','reading_status','caption_start','caption_status','timeline_start','timeline_poll','timeline_plan','timeline_set','video_learning_metadata','danmaku_send'].includes(request.operation))assertPlaybackIdentity();
+  if(['prepare_reading','reading_status','caption_start','caption_status','caption_export','timeline_start','timeline_poll','timeline_plan','timeline_set','video_learning_metadata','danmaku_send','video_seek'].includes(request.operation))assertPlaybackIdentity();
   if(request.operation==='playback_status') {
     const video=playbackVideo(),source=video?(video.currentSrc||video.src||''):'';
     state.playback={video,source,url:location.href};
@@ -57,7 +211,15 @@
   }
   for (const [key, node] of state.nodes) if (!node.isConnected) state.nodes.delete(key);
   if (state.nodes.size > 5000) state.nodes.clear();
-  const text = el => String(el.innerText || el.textContent || '').trim();
+  const text = el => {
+    if (!el) return '';
+    if (el.querySelector?.('[data-safapi-overlay]')) {
+      const clone = el.cloneNode(true);
+      for (const ov of clone.querySelectorAll('[data-safapi-overlay]')) ov.remove();
+      return String(clone.innerText || clone.textContent || '').trim();
+    }
+    return String(el.innerText || el.textContent || '').trim();
+  };
   const visible = el => !!(el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).display !== 'none');
   const id = el => {
     if (!state.ids.has(el)) { const v = 'e' + (++state.sequence); state.ids.set(el, v); state.nodes.set(v, el); }
@@ -65,28 +227,34 @@
     return existing;
   };
   const videoLearningMetadata = () => {
-    const host=location.hostname.toLowerCase(),bili=host==='bilibili.com'||host.endsWith('.bilibili.com');
-    const youtube=host==='youtube.com'||host.endsWith('.youtube.com');
+    const adapter = activeSiteAdapter();
+    const sel = adapter?.learningSelectors || {
+      desc: '#description-inline-expander,#description.ytd-watch-metadata',
+      title: 'h1.ytd-watch-metadata',
+      owner: 'ytd-video-owner-renderer #channel-name a[href]',
+      comments: 'ytd-comment-thread-renderer',
+      commentUser: '#author-text[href]',
+      commentBody: '#content-text',
+    };
     const authorIdentity = raw => {
       try{
         const u=new URL(raw,location.href);if(u.protocol!=='https:'||u.username||u.password||u.port)return null;
-        if(bili&&u.hostname==='space.bilibili.com'&&/^\/[0-9]{1,32}\/?$/.test(u.pathname))return {id:u.pathname.replaceAll('/',''),url:u.origin+u.pathname};
-        if(youtube&&['youtube.com','www.youtube.com'].includes(u.hostname)&&/^\/(?:channel\/[A-Za-z0-9_-]{8,64}|@[A-Za-z0-9._-]{1,80})\/?$/.test(u.pathname))return {id:u.pathname.replace(/\/$/,''),url:u.origin+u.pathname};
+        return adapter?.authorIdentity ? adapter.authorIdentity(u) : null;
       }catch{}
       return null;
     };
-    const desc=document.querySelector(bili?'.video-desc-container .desc-info-text,.video-desc .desc-info-text,#v_desc .info,.basic-desc-info':'#description-inline-expander,#description.ytd-watch-metadata');
-    const title=document.querySelector(bili?'h1.video-title':'h1.ytd-watch-metadata');
-    const owner=document.querySelector(bili?'.up-info-container .up-name[href],.up-info--right .up-name[href],#v_upinfo .up-name[href]':'ytd-video-owner-renderer #channel-name a[href]');
+    const desc=document.querySelector(sel.desc);
+    const title=document.querySelector(sel.title);
+    const owner=document.querySelector(sel.owner);
     const identity=owner?authorIdentity(owner.getAttribute('href')):null;
     const author=identity?{...identity,name:text(owner).slice(0,160)}:{id:'',name:'',url:''};
     const creatorNotes=[];
     if(identity){
-      const comments=document.querySelectorAll(bili?'.reply-list .reply-item,.comment-list .reply-item':'ytd-comment-thread-renderer');
+      const comments=document.querySelectorAll(sel.comments);
       for(let i=0;i<Math.min(comments.length,32)&&creatorNotes.length<2;i++){
-        const item=comments[i],user=item.querySelector(bili?'.user-info a.user-name[href],.user a.name[href]':'#author-text[href]');
+        const item=comments[i],user=item.querySelector(sel.commentUser);
         const who=user?authorIdentity(user.getAttribute('href')):null;
-        const body=item.querySelector(bili?'.reply-content': '#content-text');
+        const body=item.querySelector(sel.commentBody);
         if(who?.id!==identity.id||!body||body.closest('form,[contenteditable="true"],[role="textbox"]'))continue;
         const note=text(body).slice(0,1000);if(note)creatorNotes.push({text:note,authorID:identity.id,authorVerified:true,sourceURL:location.href});
       }
@@ -103,11 +271,47 @@
     /password|passwd|token|secret|credit|card.?number|cvc|cvv|one.?time|otp|verification|验证码|密码|银行卡/i.test([el.name, el.id, el.autocomplete, el.getAttribute('aria-label')].join(' '));
   const fieldValue = el => el.isContentEditable ? text(el) : String(el.value || '');
   const isField = el => el.matches('input,textarea,select,[contenteditable="true"],[role="textbox"]');
+  const extractForbiddenSelector = 'form,input,textarea,select,[contenteditable="true"],[role="textbox"],script,style,noscript,[data-safapi-overlay]';
+  const safeExcludeSelectors = rawList => {
+    if (!Array.isArray(rawList)) return [];
+    return rawList.slice(0, 12).map(s => String(s || '').trim()).filter(s => {
+      if (!s || s.length > 200) return false;
+      try { document.createDocumentFragment().querySelector(s); return true; } catch { return false; }
+    });
+  };
+  const resolveReadingRoot = siteExtract => {
+    const sel = typeof siteExtract?.rootSelector === 'string' ? siteExtract.rootSelector.trim() : '';
+    if (sel && sel.length <= 200) {
+      try {
+        const candidate = document.querySelector(sel);
+        if (candidate && !candidate.closest(extractForbiddenSelector)) return candidate;
+      } catch {}
+    }
+    return document.querySelector('article,main,[role="main"]') || document.body;
+  };
+  const extractSiteFields = siteExtract => {
+    const fields = siteExtract?.fields;
+    if (!fields || typeof fields !== 'object') return undefined;
+    const out = {};
+    for (const [k, rawSel] of Object.entries(fields).slice(0, 12)) {
+      if (!/^[A-Za-z0-9_-]{1,40}$/.test(k) || typeof rawSel !== 'string') continue;
+      const sel = rawSel.trim();
+      if (!sel || sel.length > 200) continue;
+      try {
+        const matches = [...document.querySelectorAll(sel)]
+          .filter(el => visible(el) && !el.closest(extractForbiddenSelector) && !isField(el) && !sensitive(el))
+          .slice(0, 4);
+        const values = matches.map(el => text(el).replace(/\s+/g, ' ').trim()).filter(Boolean);
+        if (values.length) out[k] = values.join('; ').slice(0, 400);
+      } catch {}
+    }
+    return Object.keys(out).length ? out : undefined;
+  };
   const danmakuStyles = {
     insight: {tag: 'π', bg: '#d97706', border: 'rgba(251,191,36,0.55)'},
-    explain: {tag: 'π 解', bg: '#2563eb', border: 'rgba(96,165,250,0.55)'},
-    vocab: {tag: 'π 词', bg: '#059669', border: 'rgba(52,211,153,0.55)'},
-    question: {tag: 'π 思', bg: '#7c3aed', border: 'rgba(192,132,252,0.55)'},
+    explain: {tag: pageIsEn ? 'π Note' : 'π 解', bg: '#2563eb', border: 'rgba(96,165,250,0.55)'},
+    vocab: {tag: pageIsEn ? 'π Vocab' : 'π 词', bg: '#059669', border: 'rgba(52,211,153,0.55)'},
+    question: {tag: pageIsEn ? 'π Q' : 'π 思', bg: '#7c3aed', border: 'rgba(192,132,252,0.55)'},
     react: {tag: 'π', bg: '#ea580c', border: 'rgba(251,146,60,0.55)'},
   };
   const ensureDanmaku = video => {
@@ -124,10 +328,10 @@
       :host{all:initial;pointer-events:none!important;}
       .stage{position:relative;width:100%;height:100%;overflow:hidden;pointer-events:none;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;}
       .stage.paused .item:not(.force-play){animation-play-state:paused!important;}
-      .item{position:absolute;pointer-events:none;display:inline-flex;align-items:center;gap:6px;padding:4px 12px 4px 7px;border-radius:999px;background:rgba(15,23,42,0.72);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);color:#f8fafc;border:1px solid rgba(255,255,255,0.24);font-size:15px;font-weight:600;line-height:1.35;white-space:nowrap;text-shadow:0 1px 2px rgba(0,0,0,0.75);box-shadow:0 4px 14px rgba(0,0,0,0.26);will-change:transform,opacity;}
+      .item{position:absolute;pointer-events:none;display:inline-flex;align-items:center;gap:8px;padding:6px 16px 6px 10px;border-radius:999px;background:rgba(15,23,42,0.74);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);color:#f8fafc;border:1px solid rgba(255,255,255,0.24);font-size:24px;font-weight:600;line-height:1.3;white-space:nowrap;text-shadow:0 1px 3px rgba(0,0,0,0.85);box-shadow:0 4px 16px rgba(0,0,0,0.3);will-change:transform,opacity;}
       .item.scroll{left:100%;animation:safapi-danmaku-glide var(--safapi-dur,10s) linear forwards;}
       .item.top{left:50%;transform:translate3d(-50%,0,0);animation:safapi-danmaku-top 5.5s ease-in-out forwards;}
-      .pi{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;font-size:11px;font-weight:700;color:#fff;flex:none;}
+      .pi{display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:24px;padding:0 7px;border-radius:999px;font-size:13px;font-weight:700;color:#fff;flex:none;}
       @keyframes safapi-danmaku-glide{from{transform:translate3d(0,0,0);}to{transform:translate3d(var(--safapi-travel,-1400px),0,0);}}
       @keyframes safapi-danmaku-top{0%{opacity:0;transform:translate3d(-50%,-6px,0);}10%{opacity:1;transform:translate3d(-50%,0,0);}88%{opacity:1;transform:translate3d(-50%,0,0);}100%{opacity:0;transform:translate3d(-50%,-4px,0);}}
       @media (prefers-reduced-motion:reduce){.item.scroll{left:50%;animation:safapi-danmaku-top 5.5s ease-in-out forwards;}}
@@ -167,8 +371,8 @@
     };
     const syncPause = () => { stage.classList.toggle('paused', !!video.paused); };
     const timers = new Set();
-    const laneTops = [6, 15, 24, 33, 42];
-    const laneBusyUntil = [0, 0, 0, 0, 0];
+    const laneTops = [5, 16, 27, 38];
+    const laneBusyUntil = [0, 0, 0, 0];
     const recent = [];
     const emit = ({text: rawText, style: rawStyle = 'insight', mode: rawMode = 'scroll', videoTime = null, explicit = false}) => {
       const clean = String(rawText || '').replace(/\s+/g, ' ').trim().slice(0, 60);
@@ -182,15 +386,15 @@
         if (laneBusyUntil[i] <= now) { lane = i; break; }
         if (laneBusyUntil[i] < laneBusyUntil[lane]) lane = i;
       }
-      laneBusyUntil[lane] = now + (effectiveMode === 'top' ? 5200 : 3200);
-      while (stage.children.length >= 16 && stage.firstElementChild) stage.firstElementChild.remove();
+      laneBusyUntil[lane] = now + (effectiveMode === 'top' ? 5200 : 3400);
+      while (stage.children.length >= 14 && stage.firstElementChild) stage.firstElementChild.remove();
       const item = document.createElement('div');
       item.className = 'item ' + effectiveMode + (explicit && video.paused ? ' force-play' : '');
-      item.style.top = (effectiveMode === 'top' ? (8 + lane * 8) : laneTops[lane]) + '%';
+      item.style.top = (effectiveMode === 'top' ? (6 + lane * 10) : laneTops[lane]) + '%';
       item.style.borderColor = palette.border;
       const stageWidth = (typeof host.getBoundingClientRect === 'function' ? host.getBoundingClientRect().width : 0) || 720;
-      const travel = Math.round(Math.max(480, stageWidth) + clean.length * 16 + 120);
-      const durSec = effectiveMode === 'top' ? 5.5 : Math.min(13, Math.max(8, travel / 115));
+      const travel = Math.round(Math.max(520, stageWidth) + clean.length * 25 + 160);
+      const durSec = effectiveMode === 'top' ? 5.5 : Math.min(14, Math.max(9, travel / 135));
       item.style.setProperty('--safapi-travel', `-${travel}px`);
       item.style.setProperty('--safapi-dur', `${durSec.toFixed(2)}s`);
       const badge = document.createElement('span');
@@ -272,6 +476,22 @@
     }
     return JSON.stringify({sent, localOnly: true, currentTime, paused: !!video.paused, url: location.href, documentId: state.documentId});
   }
+  if (request.operation === 'video_seek') {
+    const video = state.playback?.url === location.href ? state.playback.video : document.querySelector('video');
+    if (!video || !video.isConnected) throw new Error('当前页面没有可用的视频播放器');
+    const rawSec = Number(request.seconds);
+    if (!Number.isFinite(rawSec) || rawSec < 0 || rawSec > 1000000) throw new Error('无效跳转时间');
+    const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : null;
+    const target = dur !== null ? Math.min(Math.max(0, rawSec), Math.max(0, dur - 0.5)) : Math.max(0, rawSec);
+    video.currentTime = target;
+    return JSON.stringify({
+      url: location.href,
+      documentId: state.documentId,
+      currentTime: Number(video.currentTime) || target,
+      duration: dur,
+      paused: !!video.paused,
+    });
+  }
   if (['timeline_start','timeline_poll','timeline_plan','timeline_set','timeline_suspend','timeline_cancel'].includes(request.operation)) {
     const video=state.playback?.url===location.href?state.playback.video:document.querySelector('video');
     const signature=()=>location.href+'\n'+(video?.currentSrc||video?.src||'');
@@ -291,12 +511,14 @@
         t.built=true;
         const candidates=[];
         for(const chapter of c.chapters||[]){
-          if(Number.isFinite(chapter.start)&&chapter.start>=0&&chapter.text)candidates.push({id:'chapter_'+chapter.start,start:chapter.start,end:chapter.start+10,revealAt:chapter.start,evidence:String(chapter.text).slice(0,200),message:'接下来是“'+String(chapter.text).slice(0,100)+'”。',source:'existing chapter'});
+          if(Number.isFinite(chapter.start)&&chapter.start>=0&&chapter.text)candidates.push({id:'chapter_'+chapter.start,start:chapter.start,end:chapter.start+10,revealAt:chapter.start,evidence:String(chapter.text).slice(0,200),message:'🎬 '+String(chapter.text).slice(0,90),source:'existing chapter',matchedPattern:true});
         }
-        const patterns=[[/定义|称为|defined as|is called/i,'这里引入了一个概念：'],[/因为|原因|因此|because|therefore/i,'留意这个因果关系：'],[/总结|总之|in summary|to summarize/i,'这里收束了前面的内容：'],[/重点|核心|注意|important|key idea|remember/i,'这里值得记一下：']];
+        const patterns = pageIsEn
+          ? [[/定义|称为|defined as|is called/i,'💡 Concept: '],[/因为|原因|因此|because|therefore/i,'👉 Why: '],[/总结|总之|in summary|to summarize/i,'✨ Summary: '],[/重点|核心|注意|important|key idea|remember/i,'📌 Key: ']]
+          : [[/定义|称为|defined as|is called/i,'💡 概念：'],[/因为|原因|因此|because|therefore/i,'👉 原因：'],[/总结|总之|in summary|to summarize/i,'✨ 小结：'],[/重点|核心|注意|important|key idea|remember/i,'📌 重点：']];
         (c.cues||[]).forEach((cue,i)=>{
           const match=patterns.find(([re])=>re.test(cue.text));
-          if(match||cue.text.trim().length>=12)candidates.push({id:'cue_'+i,start:cue.start,end:cue.end,revealAt:cue.end,evidence:cue.text.slice(0,200),message:(match?match[1]:'这一段的字幕：')+cue.text.slice(0,160),source:'subtitle rule'});
+          if(match||cue.text.trim().length>=12)candidates.push({id:'cue_'+i,start:cue.start,end:cue.end,revealAt:cue.end,evidence:cue.text.slice(0,200),message:match?(match[1]+cue.text.slice(0,160)):cue.text.slice(0,160),source:'subtitle rule',matchedPattern:Boolean(match)});
         });
         candidates.sort((a,b)=>a.start-b.start);
         const span=candidates.length>1?candidates.at(-1).start-candidates[0].start:0;
@@ -315,7 +537,7 @@
         if(!point||Date.now()-t.lastShownAt<30000)return;
         t.shown.add(point.id);t.lastShownAt=Date.now();
         const seen={...point,shownAt:Date.now(),reachedAt:now};t.revealed.set(point.id,seen);t.pending=seen;
-        if(t.danmakuEnabled){
+        if(t.danmakuEnabled&&(point.source==='model precomputed'||point.source==='existing chapter'||point.matchedPattern)){
           const style=point.source==='existing chapter'?'explain':(/[A-Za-z]{3,}/.test(point.message)&&/词|表达|意思|地道|用法/.test(point.message)?'vocab':'insight');
           ensureDanmaku(video).emit({text:point.message.slice(0,56),style,mode:'scroll',videoTime:now,explicit:false});
         }
@@ -336,24 +558,36 @@
     }
     let tip=t.pending&&Date.now()-t.pending.shownAt<=20000?t.pending:null;
     if(request.operation==='timeline_poll')t.pending=null;
-    return JSON.stringify({url:location.href,documentId:state.documentId,planId:t.planId,coverageTruncated:state.captions?.truncated||false,paused:video.paused,currentTime:Number(video.currentTime)||0,duration:Number.isFinite(video.duration)&&video.duration>0?video.duration:null,revealed:[...t.revealed.values()],status:t.built?(t.entries.length?'ready':'unavailable'):'loading',tip,updated:request.operation==='timeline_set'?request.entries.length:undefined,entries:['timeline_plan','timeline_set'].includes(request.operation)?t.entries:undefined});
+    return JSON.stringify({url:location.href,documentId:state.documentId,planId:t.planId,coverageTruncated:state.captions?.truncated||false,totalCues:state.captions?.cues?.length||0,trackLabel:state.captions?.trackLabel||'',needLogin:!!state.captions?.needLogin,captionError:state.captions?.error||'',paused:video.paused,currentTime:Number(video.currentTime)||0,duration:Number.isFinite(video.duration)&&video.duration>0?video.duration:null,revealed:[...t.revealed.values()],status:t.built?(t.entries.length?'ready':'unavailable'):'loading',tip,updated:request.operation==='timeline_set'?request.entries.length:undefined,entries:['timeline_plan','timeline_set'].includes(request.operation)?t.entries:undefined});
   }
   // Existing-caption approach informed by IndieKKY/bilibili-subtitle (MIT).
   // See third-party-notices.txt. No audio, screenshots, Cookie export or CORS bypass.
-  if (['caption_start','caption_status','caption_cancel'].includes(request.operation)) {
+  if (['caption_start','caption_status','caption_cancel','caption_export'].includes(request.operation)) {
     const mediaKey = location.href;
     if (state.captions && state.captions.key !== mediaKey) { state.captions.controller?.abort(); state.captions = null; }
     if (request.operation === 'caption_cancel') { state.timeline?.dispose(); state.timeline=null; state.danmaku?.dispose(); state.danmaku=null; state.captions?.controller?.abort(); state.captions = null; return JSON.stringify({cancelled:true}); }
+    if (request.operation === 'caption_export') {
+      const c = state.captions;
+      if (!c || c.key !== mediaKey || !c.cues?.length) {
+        return JSON.stringify({ok:false,status:c?.status||'idle',totalCues:0,needLogin:!!c?.needLogin,error:c?.error||'当前视频暂无可导出的字幕'});
+      }
+      const heading = document.querySelector('h1.video-title,h1.ytd-watch-metadata');
+      const title = String(heading?.innerText || heading?.textContent || document.title || '').replace(/\s+/g,' ').trim().slice(0,240);
+      return JSON.stringify({ok:true,url:location.href,documentId:state.documentId,title,source:c.source||'',trackLabel:c.trackLabel||'',totalCues:c.cues.length,truncated:!!c.truncated,chapters:c.chapters||[],cues:c.cues});
+    }
+    if (request.operation === 'caption_start' && request.force === true && state.captions) {
+      state.captions.controller?.abort(); state.captions = null;
+    }
     const video = state.playback?.url===location.href?state.playback.video:document.querySelector('video');
     const now = Number(video?.currentTime || 0);
     const result = () => {
       const c = state.captions;
       let budget = 6000;
       const windowCues = (c?.cues || []).filter(c => c.end >= now - 20 && c.start <= now + 90).slice(0, 40).map(c => { const value = c.text.slice(0, Math.max(0,budget)); budget -= value.length; return {...c,text:value}; }).filter(c => c.text);
-      return JSON.stringify({url:location.href,documentId:state.documentId,status:c?.status || 'idle',source:c?.source || '',error:c?.error || '',totalCues:c?.cues?.length || 0,currentTime:now,cues:windowCues,chapters:c?.chapters || [],truncated:c?.truncated || false});
+      return JSON.stringify({url:location.href,documentId:state.documentId,status:c?.status || 'idle',source:c?.source || '',trackLabel:c?.trackLabel || '',needLogin:!!c?.needLogin,error:c?.error || '',totalCues:c?.cues?.length || 0,currentTime:now,cues:windowCues,chapters:c?.chapters || [],truncated:c?.truncated || false});
     };
     if (request.operation === 'caption_status' || state.captions) return result();
-    const c = {key:mediaKey,status:'loading',source:'existing captions',cues:[],chapters:[],controller:new AbortController()};
+    const c = {key:mediaKey,status:'loading',source:'existing captions',trackLabel:'',needLogin:false,cues:[],chapters:[],controller:new AbortController()};
     state.captions = c;
     const plain = value => String(value || '').replace(/<[^>]{0,500}>/g,'').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').trim().slice(0,500);
     const normalize = rows => {
@@ -363,9 +597,10 @@
     };
     const safeURL = (raw, kind) => {
       const u = new URL(raw, location.href); const h = u.hostname.toLowerCase();
+      if (kind==='subtitle' && u.protocol==='http:' && (h==='hdslb.com'||h.endsWith('.hdslb.com'))) u.protocol='https:';
       if (u.protocol!=='https:' || u.username || u.password) throw new Error('拒绝非 HTTPS 字幕地址');
       const same = u.origin===location.origin;
-      const biliAPI = h==='api.bilibili.com' && /^\/x\/(?:web-interface\/view|player\/wbi\/v2)$/.test(u.pathname);
+      const biliAPI = h==='api.bilibili.com' && /^\/x\/(?:web-interface\/view|web-interface\/nav|player\/wbi\/v2|player\/v2)$/.test(u.pathname);
       const biliCDN = (h==='hdslb.com'||h.endsWith('.hdslb.com')) && /^\/bfs\/(?:ai_subtitle|subtitle)\//.test(u.pathname);
       const ytCaption = (h==='youtube.com'||h.endsWith('.youtube.com')) && u.pathname==='/api/timedtext';
       if (kind==='api' ? !biliAPI : !(same||biliCDN||ytCaption)) throw new Error('字幕主机或路径不在允许范围');
@@ -382,44 +617,66 @@
       for (;;) { const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>1000000){await reader.cancel();throw new Error('字幕文件过大');}chunks.push(value); }
       const bytes=new Uint8Array(size);let offset=0;for(const part of chunks){bytes.set(part,offset);offset+=part.byteLength;}return new TextDecoder().decode(bytes);
     };
-    const timer = setTimeout(()=>c.controller.abort(),10000);
-    c.task = (async()=>{
-      const existing = [...(video?.textTracks || [])].flatMap(t=>[...(t.cues||[])].map(c=>({start:c.startTime,end:c.endTime,text:c.text})));
-      if (existing.length) { c.source='HTML text tracks';return normalize(existing); }
-      const host=location.hostname.toLowerCase();
-      if (host==='bilibili.com'||host.endsWith('.bilibili.com')) {
-        const bvid = location.pathname.match(/\/video\/(BV[A-Za-z0-9]{10})(?:\/|$)/)?.[1] || new URL(location.href).searchParams.get('bvid');
-        if (!/^BV[A-Za-z0-9]{10}$/.test(bvid||'')) throw new Error('未识别视频 ID');
-        const part=Number(new URL(location.href).searchParams.get('p')||1);
-        if(!Number.isInteger(part)||part<1||part>1000)throw new Error('无效分 P');
-        const meta=JSON.parse(await fetchText('https://api.bilibili.com/x/web-interface/view?bvid='+encodeURIComponent(bvid),'api'));
-        if(meta.code!==0||!meta.data)throw new Error('视频元数据不可用');
-        const aid=Number(meta.data.aid),cid=Number(meta.data.pages?.find(p=>p.page===part)?.cid ?? (part===1?meta.data.cid:NaN));
-        if(!Number.isSafeInteger(aid)||aid<1||!Number.isSafeInteger(cid)||cid<1)throw new Error('分 P 不存在');
-        const player=JSON.parse(await fetchText('https://api.bilibili.com/x/player/wbi/v2?aid='+aid+'&cid='+cid,'api'));
-        if(player.code!==0||!player.data)throw new Error('字幕轨道不可用');
-        c.chapters=(player.data.view_points||[]).filter(p=>p.type===2&&Number.isFinite(p.from)&&p.from>=0).slice(0,40).map(p=>({start:p.from,text:plain(p.content)}));
-        const tracks=(player.data.subtitle?.subtitles||[]).filter(t=>typeof t.subtitle_url==='string'&&t.subtitle_url);
-        const track=tracks.find(t=>/^(zh|ai-zh)/.test(t.lan))||tracks[0];
-        if(!track)throw new Error('此视频无可访问字幕（可能需要站点登录）');
-        const subtitles=JSON.parse(await fetchText(track.subtitle_url,'subtitle'));c.source='Bilibili existing subtitles';
-        return normalize((subtitles.body||[]).map(r=>({start:r.from,end:r.to,text:r.content})));
+    const parseVtt = raw => {
+      const toSec = s => { const p=String(s).trim().replace(',','.').split(':'); if(p.length===3)return +p[0]*3600+ +p[1]*60+ +p[2]; if(p.length===2)return +p[0]*60+ +p[1]; return NaN; };
+      const rows=[]; for(const block of String(raw||'').replace(/\r\n/g,'\n').split(/\n\n+/)){
+        const lines=block.split('\n').filter(Boolean); const ti=lines.findIndex(l=>l.includes('-->')); if(ti<0)continue;
+        const [a,b]=lines[ti].split('-->').map(s=>toSec(s.trim().split(/\s+/)[0])); const text=lines.slice(ti+1).join(' ').trim();
+        if(Number.isFinite(a)&&Number.isFinite(b)&&text)rows.push({start:a,end:b,text});
+      } return rows;
+    };
+    const md5 = str => {
+      const utf8=[]; for(const ch of String(str)){const c=ch.codePointAt(0);if(c<0x80)utf8.push(c);else if(c<0x800)utf8.push(0xc0|(c>>6),0x80|(c&63));else if(c<0x10000)utf8.push(0xe0|(c>>12),0x80|((c>>6)&63),0x80|(c&63));else utf8.push(0xf0|(c>>18),0x80|((c>>12)&63),0x80|((c>>6)&63),0x80|(c&63));}
+      const n=utf8.length; const padded=new Uint8Array((((n+8)>>6)+1)<<6); padded.set(utf8); padded[n]=0x80;
+      const dv=new DataView(padded.buffer); dv.setUint32(padded.length-8,(n*8)>>>0,true); dv.setUint32(padded.length-4,Math.floor(n/0x20000000)>>>0,true);
+      const S=[7,12,17,22,7,12,17,22,7,12,17,22,7,12,17,22,5,9,14,20,5,9,14,20,5,9,14,20,5,9,14,20,4,11,16,23,4,11,16,23,4,11,16,23,4,11,16,23,6,10,15,21,6,10,15,21,6,10,15,21,6,10,15,21];
+      const K=Array.from({length:64},(_,i)=>Math.floor(Math.abs(Math.sin(i+1))*0x100000000)>>>0);
+      let a0=0x67452301,b0=0xefcdab89,c0=0x98badcfe,d0=0x10325476;
+      for(let i=0;i<padded.length;i+=64){
+        const M=Array.from({length:16},(_,j)=>dv.getUint32(i+j*4,true));
+        let A=a0,B=b0,C=c0,D=d0;
+        for(let j=0;j<64;j++){
+          let F,g;
+          if(j<16){F=(B&C)|((~B)&D);g=j;}
+          else if(j<32){F=(D&B)|((~D)&C);g=(5*j+1)%16;}
+          else if(j<48){F=B^C^D;g=(3*j+5)%16;}
+          else{F=C^(B|(~D));g=(7*j)%16;}
+          F=(F+A+K[j]+M[g])>>>0; A=D; D=C; C=B; B=(B+((F<<S[j])|(F>>>(32-S[j]))))>>>0;
+        }
+        a0=(a0+A)>>>0;b0=(b0+B)>>>0;c0=(c0+C)>>>0;d0=(d0+D)>>>0;
       }
-      if(host==='youtube.com'||host.endsWith('.youtube.com')) {
-        const player=document.getElementById('movie_player');
-        const response=player?.getPlayerResponse?.()||window.ytInitialPlayerResponse;
-        const videoId=new URL(location.href).searchParams.get('v')||location.pathname.match(/^\/(?:shorts|embed)\/([\w-]+)/)?.[1];
-        if(!videoId||response?.videoDetails?.videoId!==videoId)throw new Error('播放器与当前视频尚未一致');
-        const tracks=response?.captions?.playerCaptionsTracklistRenderer?.captionTracks||[];
-        const track=tracks.find(t=>/^zh/.test(t.languageCode))||tracks.find(t=>t.languageCode==='en')||tracks[0];
-        if(!track?.baseUrl)throw new Error('此视频无可访问字幕');
-        const address=new URL(safeURL(track.baseUrl,'subtitle'));address.searchParams.set('fmt','json3');
-        const data=JSON.parse(await fetchText(address.href,'subtitle'));c.source='YouTube existing captions';
-        return normalize((data.events||[]).filter(e=>e.segs).map(e=>({start:e.tStartMs/1000,end:(e.tStartMs+(e.dDurationMs||0))/1000,text:e.segs.map(s=>s.utf8||'').join('')})));
+      return [a0,b0,c0,d0].map(v=>Array.from({length:4},(_,i)=>((v>>>(i*8))&0xff).toString(16).padStart(2,'0')).join('')).join('');
+    };
+    const wbiSign = async params => {
+      try{
+        if(!state.wbiKey||Date.now()-state.wbiKey.at>600000){
+          const nav=JSON.parse(await fetchText('https://api.bilibili.com/x/web-interface/nav','api'));
+          const w=nav?.data?.wbi_img; if(!w?.img_url||!w?.sub_url)return null;
+          const raw=(w.img_url.split('/').pop().split('.')[0]||'')+(w.sub_url.split('/').pop().split('.')[0]||'');
+          const tab=[46,47,18,2,53,8,23,32,15,50,10,31,58,3,45,35,27,43,5,49,33,9,42,19,29,28,14,39,12,38,41,13,37,48,7,16,24,55,40,61,26,17,0,1,60,51,30,4,22,25,54,21,56,59,6,63,57,62,11,36,20,34,44,52];
+          state.wbiKey={key:tab.map(i=>raw[i]||'').join('').slice(0,32),at:Date.now()};
+        }
+        const p={...params,wts:Math.floor(Date.now()/1000)};
+        const q=Object.keys(p).sort().map(k=>encodeURIComponent(k)+'='+encodeURIComponent(String(p[k]).replace(/[!'()*]/g,''))).join('&');
+        return q+'&w_rid='+md5(q+state.wbiKey.key);
+      }catch{return null;}
+    };
+    const timer = setTimeout(()=>c.controller.abort(),12000);
+    c.task = (async()=>{
+      const adapter = activeSiteAdapter();
+      const existing = !adapter?.ignoreTextTracks ? [...(video?.textTracks || [])].flatMap(t=>[...(t.cues||[])].map(c=>({start:c.startTime,end:c.endTime,text:c.text}))) : [];
+      const existingCues = existing.length ? normalize(existing) : [];
+      if (existingCues.length) { c.source='HTML text tracks';return existingCues; }
+      if (adapter?.extractCaptions) {
+        return await adapter.extractCaptions({ c, plain, normalize, safeURL, fetchText, wbiSign });
+      }
+      const trackEls=[...(video?.querySelectorAll('track[src]')||[])].filter(t=>/^(?:subtitles|captions)$/i.test(t.kind||'subtitles'));
+      for(const el of trackEls.slice(0,3)){
+        try{const vtt=await fetchText(el.getAttribute('src'),'subtitle');const rows=parseVtt(vtt);if(rows.length){c.source='HTML VTT track';c.trackLabel=String(el.label||el.srclang||'').slice(0,60);return normalize(rows);}}catch{}
       }
       throw new Error('此站点暂无已加载字幕；未启用音频转录');
-    })().then(cues=>{if(c.controller.signal.aborted)throw new Error('字幕读取已停止');c.cues=cues;c.status=cues.length?'ready':'unavailable';})
-      .catch(()=>{c.status='unavailable';c.error='现成字幕不可用、请求被拒绝或已超时；不自动重试，不启用转录。';})
+    })().then(cues=>{if(c.controller.signal.aborted)throw new Error('字幕读取已停止');c.cues=cues;c.status=(cues.length||c.chapters.length)?'ready':'unavailable';})
+      .catch(err=>{c.status='unavailable';c.error=String(err?.message||'')||'现成字幕不可用、请求被拒绝或已超时；不自动重试，不启用转录。';})
       .finally(()=>clearTimeout(timer));
     return result();
   }
@@ -448,38 +705,83 @@
     const rect = bbox && (bbox.width > 0 || bbox.height > 0) ? bbox : rects[0];
     return {text: raw.slice(0, 8000), rect, rects, anchorEl};
   };
-  const ensureSelectionAssist = () => {
-    if (state.selectionAssist && state.selectionAssist.url === location.href && state.selectionAssist.host.isConnected) return state.selectionAssist;
+  const docURLKey = (raw) => {
+    try {
+      const u = new URL(String(raw || location.href), location.href);
+      return u.origin + u.pathname + u.search;
+    } catch {
+      return String(raw || '').split('#')[0];
+    }
+  };
+  const ensureSelectionAssist = (lang) => {
+    const requestedEn = lang === 'en';
+    if (state.selectionAssist && state.selectionAssist.host.isConnected) {
+      state.selectionAssist.syncURL?.();
+      if (lang) state.selectionAssist.setLang(requestedEn);
+      return state.selectionAssist;
+    }
     state.selectionAssist?.dispose(); state.selectionAssist = null;
-    const boundURL = location.href;
+    let boundDocKey = docURLKey(location.href);
+    let isEn = requestedEn;
+    const defaultLabel = () => (isEn ? 'Add' : '加入 SafaPi');
+    const askLabel = () => (isEn ? 'Ask AI' : '问 AI');
+    const txLabel = () => (isEn ? 'Translate' : '翻译');
+    const doneLabel = () => (isEn ? 'Added to SafaPi' : '已加入 SafaPi');
+    const askedLabel = () => (isEn ? 'Opening AI…' : '已带入提问');
+    const txLoadingLabel = () => (isEn ? 'Translating…' : '正在翻译…');
     const host = document.createElement('div');
     host.setAttribute('data-safapi-overlay', 'selection');
     host.style.cssText = 'all:initial;position:absolute;top:0;left:0;width:0;height:0;pointer-events:none;z-index:2147483647;';
     const shadow = typeof host.attachShadow === 'function' ? host.attachShadow({mode: 'open'}) : host;
     const styleEl = document.createElement('style');
     styleEl.textContent = `
-      .btn{position:absolute;left:0;top:0;pointer-events:auto;display:none;align-items:center;gap:5px;padding:5px 10px;border-radius:999px;border:1px solid rgba(15,23,42,0.16);background:rgba(255,255,255,0.98);color:#111827;font:600 12px/1.3 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;cursor:pointer;box-shadow:0 4px 14px rgba(15,23,42,0.16);user-select:none;white-space:nowrap;will-change:transform,opacity;}
+      .btn{position:absolute;left:0;top:0;pointer-events:auto;display:none;align-items:center;gap:2px;padding:3px 5px;border-radius:999px;border:1px solid rgba(15,23,42,0.16);background:rgba(255,255,255,0.98);color:#111827;font:600 12px/1.3 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;cursor:pointer;box-shadow:0 6px 18px rgba(15,23,42,0.16);user-select:none;white-space:nowrap;will-change:transform,opacity;}
       .btn.show{display:inline-flex;}
       .btn.done{background:rgba(209,250,229,0.98);border-color:rgba(5,150,105,0.45);color:#065f46;}
+      .seg{display:inline-flex;align-items:center;gap:5px;border:0;background:transparent;color:inherit;font:inherit;padding:3px 7px;border-radius:999px;cursor:pointer;}
+      .seg:hover{background:rgba(15,23,42,0.07);}
+      .sep{width:1px;height:13px;background:rgba(15,23,42,0.14);flex:none;}
       @media (prefers-color-scheme: dark){
-        .btn{background:rgba(30,41,59,0.98);color:#f8fafc;border-color:rgba(148,163,184,0.28);box-shadow:0 6px 18px rgba(0,0,0,0.42);}
+        .btn{background:rgba(30,41,59,0.98);color:#f8fafc;border-color:rgba(148,163,184,0.28);box-shadow:0 6px 20px rgba(0,0,0,0.45);}
         .btn.done{background:rgba(6,78,59,0.98);border-color:rgba(52,211,153,0.45);color:#d1fae5;}
+        .seg:hover{background:rgba(255,255,255,0.10);}
+        .sep{background:rgba(148,163,184,0.24);}
       }
-      .pi{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;background:#c2410c;color:#fff;font-size:10px;font-weight:700;}
+      .pi{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;background:#ef4444;color:#fff;font-size:10px;font-weight:700;}
     `;
-    const btn = document.createElement('button');
-    btn.type = 'button';
+    const btn = document.createElement('div');
+    btn.setAttribute('role', 'toolbar');
     btn.className = 'btn';
+    const stageBtn = document.createElement('button');
+    stageBtn.type = 'button';
+    stageBtn.className = 'seg seg-stage';
     const pi = document.createElement('span');
     pi.className = 'pi';
     pi.textContent = 'π';
     const label = document.createElement('span');
-    label.textContent = '加入 SafaPi';
-    btn.append(pi, label);
+    label.textContent = defaultLabel();
+    stageBtn.append(pi, label);
+
+    const sep1 = document.createElement('span');
+    sep1.className = 'sep';
+    const askBtn = document.createElement('button');
+    askBtn.type = 'button';
+    askBtn.className = 'seg seg-ask';
+    askBtn.textContent = askLabel();
+
+    const sep2 = document.createElement('span');
+    sep2.className = 'sep';
+    const txBtn = document.createElement('button');
+    txBtn.type = 'button';
+    txBtn.className = 'seg seg-tx';
+    txBtn.textContent = txLabel();
+
+    btn.append(stageBtn, sep1, askBtn, sep2, txBtn);
     shadow.append(styleEl, btn);
     (document.documentElement || document.body).appendChild(host);
 
     let currentText = '';
+    let currentRect = null;
     let currentAnchorEl = null;
     let isPointerDown = false;
     let showTimer = 0;
@@ -495,8 +797,13 @@
     const hide = () => {
       if (doneTimer) { clearTimeout(doneTimer); doneTimer = 0; }
       btn.className = 'btn';
-      label.textContent = '加入 SafaPi';
+      label.textContent = defaultLabel();
+      askBtn.textContent = askLabel();
+      txBtn.textContent = txLabel();
+      sep1.style.display = ''; askBtn.style.display = '';
+      sep2.style.display = ''; txBtn.style.display = '';
       currentText = '';
+      currentRect = null;
       currentAnchorEl = null;
     };
     const overlapsRects = (x, y, w, h, rects) => rects.some(r =>
@@ -505,14 +812,34 @@
     const update = () => {
       showTimer = 0;
       showIsRaf = false;
-      if (location.href !== boundURL) { state.selectionAssist?.dispose(); state.selectionAssist = null; return; }
+      const nowKey = docURLKey(location.href);
+      if (nowKey !== boundDocKey) {
+        boundDocKey = nowKey;
+        if (state.pendingSelection && docURLKey(state.pendingSelection.url) !== nowKey) {
+          state.pendingSelection = null;
+        }
+      }
       if (doneTimer) { clearTimeout(doneTimer); doneTimer = 0; }
       const found = readSafeSelection();
       if (!found || (found.rect.width === 0 && found.rect.height === 0)) { hide(); return; }
       currentText = found.text;
       currentAnchorEl = found.anchorEl;
+      const scrollX = window.scrollX ?? window.pageXOffset ?? 0;
+      const scrollY = window.scrollY ?? window.pageYOffset ?? 0;
+      currentRect = {
+        left: Math.round(found.rect.left),
+        top: Math.round(found.rect.top),
+        bottom: Math.round(found.rect.bottom),
+        width: Math.round(found.rect.width),
+        scrollX: Math.round(scrollX),
+        scrollY: Math.round(scrollY),
+      };
       btn.className = 'btn show';
-      label.textContent = '加入 SafaPi';
+      label.textContent = defaultLabel();
+      askBtn.textContent = askLabel();
+      txBtn.textContent = txLabel();
+      sep1.style.display = ''; askBtn.style.display = '';
+      sep2.style.display = ''; txBtn.style.display = '';
       const vw = window.innerWidth || document.documentElement?.clientWidth || 1280;
       const vh = window.innerHeight || document.documentElement?.clientHeight || 800;
       const btnW = btn.offsetWidth || 108;
@@ -538,8 +865,6 @@
         leftClient = belowLeft;
         topClient = Math.max(8, Math.min(vh - btnH - 8, belowTop));
       }
-      const scrollX = window.scrollX ?? window.pageXOffset ?? 0;
-      const scrollY = window.scrollY ?? window.pageYOffset ?? 0;
       btn.style.left = Math.round(leftClient + scrollX) + 'px';
       btn.style.top = Math.round(topClient + scrollY) + 'px';
     };
@@ -588,24 +913,39 @@
       if (currentAnchorEl && typeof t.contains === 'function' && t.contains(currentAnchorEl)) hide();
     };
     const onResize = () => { if (btn.classList.contains('show')) scheduleUpdate(true); };
-    btn.addEventListener('mousedown', ev => { ev.preventDefault(); ev.stopPropagation(); });
-    btn.addEventListener('click', ev => {
-      ev.preventDefault(); ev.stopPropagation();
-      const captured = currentText || readSafeSelection()?.text || '';
+    const commitSelection = (action) => {
+      const liveFound = readSafeSelection();
+      const captured = currentText || liveFound?.text || '';
       if (!captured) { hide(); return; }
+      const rect = currentRect || (liveFound ? {
+        left: Math.round(liveFound.rect.left),
+        top: Math.round(liveFound.rect.top),
+        bottom: Math.round(liveFound.rect.bottom),
+        width: Math.round(liveFound.rect.width),
+        scrollX: Math.round(window.scrollX ?? window.pageXOffset ?? 0),
+        scrollY: Math.round(window.scrollY ?? window.pageYOffset ?? 0),
+      } : undefined);
       state.pendingSelection = {
         id: crypto.randomUUID(),
         text: captured.slice(0, 8000),
         title: document.title.slice(0, 240),
         url: location.href,
         documentId: state.documentId,
+        action,
+        rect,
         createdAt: Date.now(),
       };
       btn.className = 'btn show done';
-      label.textContent = '已加入 SafaPi';
+      label.textContent = action === 'ask' ? askedLabel() : (action === 'translate' ? txLoadingLabel() : doneLabel());
+      sep1.style.display = 'none'; askBtn.style.display = 'none';
+      sep2.style.display = 'none'; txBtn.style.display = 'none';
       if (doneTimer) clearTimeout(doneTimer);
-      doneTimer = setTimeout(() => { doneTimer = 0; hide(); }, 1300);
-    });
+      doneTimer = setTimeout(() => { doneTimer = 0; hide(); }, 1200);
+    };
+    btn.addEventListener('mousedown', ev => { ev.preventDefault(); ev.stopPropagation(); });
+    askBtn.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); commitSelection('ask'); });
+    txBtn.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); commitSelection('translate'); });
+    btn.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); commitSelection('stage'); });
     document.addEventListener('mousedown', onMouseDown, true);
     document.addEventListener('mouseup', onMouseUp, true);
     document.addEventListener('pointercancel', onPointerCancel, true);
@@ -627,47 +967,194 @@
       window.removeEventListener('resize', onResize);
       host.remove();
     };
-    const assist = {url: boundURL, host, btn, update, dispose};
+    const setLang = (nextEn) => {
+      isEn = Boolean(nextEn);
+      if (!btn.classList.contains('done')) {
+        label.textContent = defaultLabel();
+        askBtn.textContent = askLabel();
+        txBtn.textContent = txLabel();
+      }
+    };
+    const syncURL = () => {
+      boundDocKey = docURLKey(location.href);
+    };
+    const assist = {get url() { return location.href; }, host, btn, update, dispose, setLang, syncURL};
     state.selectionAssist = assist;
     return assist;
   };
+  const showSelectionTranslationBubble = (payload) => {
+    state.selectionTranslation?.dispose(); state.selectionTranslation = null;
+    const isEn = payload.lang === 'en';
+    const host = document.createElement('div');
+    host.setAttribute('data-safapi-overlay', 'selection-translation');
+    host.style.cssText = 'all:initial;position:absolute;top:0;left:0;width:0;height:0;pointer-events:none;z-index:2147483647;';
+    const shadow = typeof host.attachShadow === 'function' ? host.attachShadow({mode: 'open'}) : host;
+    const st = document.createElement('style');
+    st.textContent = `
+      .card{position:absolute;pointer-events:auto;width:330px;max-width:calc(100vw - 24px);padding:11px 13px;border-radius:12px;border:1px solid rgba(15,23,42,0.14);background:rgba(255,255,255,0.98);color:#111827;box-shadow:0 12px 32px rgba(15,23,42,0.18);font:400 13px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;}
+      .head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;font-size:11.5px;font-weight:600;color:#475569;}
+      .brand{display:inline-flex;align-items:center;gap:5px;}
+      .pi{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;background:#ef4444;color:#fff;font-size:9.5px;font-weight:700;}
+      .close{border:none;background:transparent;color:#64748b;cursor:pointer;font-size:15px;line-height:1;padding:0 3px;}
+      .body{max-height:210px;overflow:auto;white-space:pre-wrap;word-break:break-word;}
+      .foot{display:flex;align-items:center;gap:8px;margin-top:9px;padding-top:8px;border-top:1px solid rgba(15,23,42,0.08);}
+      .act{border:1px solid rgba(15,23,42,0.14);background:#f8fafc;color:#0f172a;border-radius:999px;font:600 11.5px/1.2 inherit;padding:4px 10px;cursor:pointer;}
+      .act.primary{background:#0b6cff;border-color:#0b6cff;color:#fff;}
+      @media (prefers-color-scheme: dark){
+        .card{background:rgba(24,33,47,0.98);color:#f1f5f9;border-color:rgba(148,163,184,0.28);box-shadow:0 12px 34px rgba(0,0,0,0.48);}
+        .head{color:#94a3b8;}
+        .foot{border-top-color:rgba(148,163,184,0.18);}
+        .act{background:#0f172a;color:#e2e8f0;border-color:rgba(148,163,184,0.28);}
+        .act.primary{background:#2563eb;border-color:#2563eb;color:#fff;}
+      }
+    `;
+    const card = document.createElement('div');
+    card.className = 'card';
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    const sx = window.scrollX ?? window.pageXOffset ?? 0;
+    const sy = window.scrollY ?? window.pageYOffset ?? 0;
+    const rect = payload.rect || {left: 80, top: 100, bottom: 130, width: 220};
+    const cardW = 330;
+    const leftClient = Math.max(12, Math.min(vw - cardW - 12, Number(rect.left || 80)));
+    const topClient = Math.max(12, Math.min(vh - 180, Number(rect.bottom || 120) + 10));
+    card.style.left = Math.round(leftClient + sx) + 'px';
+    card.style.top = Math.round(topClient + sy) + 'px';
+
+    const head = document.createElement('div');
+    head.className = 'head';
+    const brand = document.createElement('span');
+    brand.className = 'brand';
+    const pi = document.createElement('span');
+    pi.className = 'pi';
+    pi.textContent = 'π';
+    const title = document.createElement('span');
+    title.textContent = isEn ? 'SafaPi Translation' : 'SafaPi 划词翻译';
+    brand.append(pi, title);
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'close';
+    close.textContent = '×';
+    head.append(brand, close);
+
+    const body = document.createElement('div');
+    body.className = 'body';
+    body.textContent = String(payload.translatedText || '');
+
+    const foot = document.createElement('div');
+    foot.className = 'foot';
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'act';
+    copyBtn.textContent = isEn ? 'Copy' : '复制';
+    const askBtn = document.createElement('button');
+    askBtn.type = 'button';
+    askBtn.className = 'act primary';
+    askBtn.textContent = isEn ? 'Ask SafaPi' : '问 SafaPi';
+    foot.append(copyBtn, askBtn);
+
+    card.append(head, body, foot);
+    shadow.append(st, card);
+    (document.documentElement || document.body).appendChild(host);
+
+    const dispose = () => {
+      document.removeEventListener('mousedown', onDocDown, true);
+      document.removeEventListener('keydown', onKey, true);
+      host.remove();
+      if (state.selectionTranslation === bubble) state.selectionTranslation = null;
+    };
+    const onDocDown = ev => { if (ev.target !== host && !host.contains?.(ev.target)) dispose(); };
+    const onKey = ev => { if (ev.key === 'Escape') dispose(); };
+    close.addEventListener('click', dispose);
+    copyBtn.addEventListener('click', () => {
+      navigator.clipboard?.writeText(String(payload.translatedText || '')).catch(() => {});
+      copyBtn.textContent = isEn ? 'Copied' : '已复制';
+      setTimeout(() => { copyBtn.textContent = isEn ? 'Copy' : '复制'; }, 1200);
+    });
+    askBtn.addEventListener('click', () => {
+      const srcText = String(payload.sourceText || '').trim();
+      if (srcText) {
+        state.pendingSelection = {
+          id: crypto.randomUUID(),
+          text: srcText.slice(0, 8000),
+          title: document.title.slice(0, 240),
+          url: location.href,
+          documentId: state.documentId,
+          action: 'ask',
+          createdAt: Date.now(),
+        };
+      }
+      dispose();
+    });
+    document.addEventListener('mousedown', onDocDown, true);
+    document.addEventListener('keydown', onKey, true);
+    const bubble = {dispose};
+    state.selectionTranslation = bubble;
+  };
   if (request.operation === 'selection_clear') {
-    state.selectionAssist?.dispose(); state.selectionAssist = null; state.pendingSelection = null;
+    state.selectionAssist?.dispose(); state.selectionAssist = null; state.selectionTranslation?.dispose(); state.selectionTranslation = null; state.pendingSelection = null;
     return JSON.stringify({cleared: true, url: location.href, documentId: state.documentId});
   }
-  if (request.operation === 'selection_take') {
-    const pending = state.pendingSelection;
-    if (pending && pending.url === location.href && Date.now() - pending.createdAt <= 60000) {
+  if (request.operation === 'selection_ack') {
+    if (state.pendingSelection && (!request.id || state.pendingSelection.id === request.id)) {
       state.pendingSelection = null;
+      return JSON.stringify({acked: true});
+    }
+    return JSON.stringify({acked: false});
+  }
+  if (request.operation === 'selection_translation_show') {
+    showSelectionTranslationBubble(request);
+    return JSON.stringify({shown: true, url: location.href, documentId: state.documentId});
+  }
+  if (request.operation === 'selection_take') {
+    if (request.ensureAssist === true && document.body) ensureSelectionAssist(request.lang);
+    const pending = state.pendingSelection;
+    const sameDoc = pending && docURLKey(pending.url) === docURLKey(location.href);
+    if (pending && sameDoc && Date.now() - pending.createdAt <= 60000) {
+      if (request.peek !== true) state.pendingSelection = null;
       return JSON.stringify({found: true, source: 'pill', ...pending});
     }
-    if (pending && (pending.url !== location.href || Date.now() - pending.createdAt > 60000)) {
+    if (pending && (!sameDoc || Date.now() - pending.createdAt > 60000)) {
       state.pendingSelection = null;
     }
     if (request.includeLive === true) {
       const live = readSafeSelection();
       if (live) {
-        return JSON.stringify({found: true, source: 'live', id: crypto.randomUUID(), text: live.text, title: document.title.slice(0, 240), url: location.href, documentId: state.documentId, createdAt: Date.now()});
+        return JSON.stringify({found: true, source: 'live', action: 'stage', id: crypto.randomUUID(), text: live.text, title: document.title.slice(0, 240), url: location.href, documentId: state.documentId, createdAt: Date.now()});
       }
     }
     return JSON.stringify({found: false, url: location.href, documentId: state.documentId});
   }
   if (['prepare_reading','reading_status','reading_cancel'].includes(request.operation)) {
     if (request.operation==='reading_cancel') {
-      state.reading?.observer?.disconnect(); state.reading=null; state.timeline?.dispose(); state.timeline=null; state.highlights?.dispose(); state.highlights=null; state.danmaku?.dispose(); state.danmaku=null; state.selectionAssist?.dispose(); state.selectionAssist=null; state.pendingSelection=null;
+      state.reading?.observer?.disconnect(); state.reading=null; state.timeline?.dispose(); state.timeline=null; state.highlights?.dispose(); state.highlights=null; state.danmaku?.dispose(); state.danmaku=null; state.selectionAssist?.dispose(); state.selectionAssist=null; state.selectionTranslation?.dispose(); state.selectionTranslation=null; state.translation?.dispose?.(); state.translation=null; state.pendingSelection=null;
       return JSON.stringify({cancelled:true});
     }
-    const root=document.querySelector('article,main,[role="main"]')||document.body;
+    const root = resolveReadingRoot(request.siteExtract);
     if(!root)return JSON.stringify({url:location.href,documentId:state.documentId,status:'waiting',waitingReason:'document_loading',readyState:document.readyState});
-    const excluded='form,input,textarea,select,[contenteditable="true"],[role="textbox"],nav,aside,script,style,noscript,iframe,.giscus,.giscus-frame,[aria-hidden="true"],video,audio,.ytp-caption-window-container,.bpx-player-subtitle-panel,[data-safapi-overlay]';
+    const baseExcluded='form,input,textarea,select,[contenteditable="true"],[role="textbox"],nav,aside,script,style,noscript,iframe,.giscus,.giscus-frame,[aria-hidden="true"],video,audio,.ytp-caption-window-container,.bpx-player-subtitle-panel,[data-safapi-overlay]';
+    const extraExcluded=safeExcludeSelectors(request.siteExtract?.excludeSelectors);
+    const excluded=extraExcluded.length ? baseExcluded+','+extraExcluded.join(',') : baseExcluded;
     const observerIgnored=excluded+',relative-time,tool-tip,[role="tooltip"],.tooltipped,[aria-live],turbo-progress-bar,notification-indicator,react-partial[partial-name*="hovercard"]';
     const docKey=location.origin+location.pathname+location.search;
     if(!state.reading || state.reading.key!==docKey || state.reading.root!==root) {
       state.reading?.observer?.disconnect();
       const initialChangedAt=document.readyState==='complete'?Date.now()-2000:Date.now();
       const r={key:docKey,root,preparationId:crypto.randomUUID(),revision:0,changedAt:initialChangedAt,prepared:null,extractions:0};
+      const isOverlayMutation = m => {
+        const el = m.target?.nodeType === Node.ELEMENT_NODE ? m.target : m.target?.parentElement;
+        if (!el || el.closest(observerIgnored)) return true;
+        if (m.type === 'attributes' && String(m.attributeName || '').startsWith('data-safapi-')) return true;
+        if (m.type === 'childList') {
+          const changed = [...(m.addedNodes || []), ...(m.removedNodes || [])];
+          if (changed.length > 0 && changed.every(n => n?.nodeType === Node.ELEMENT_NODE && n.hasAttribute?.('data-safapi-overlay'))) {
+            return true;
+          }
+        }
+        return false;
+      };
       r.observer=new MutationObserver(records=>{
-        if(records.slice(0,100).some(m=>{const el=m.target.nodeType===Node.ELEMENT_NODE?m.target:m.target.parentElement;return el&&!el.closest(observerIgnored);})){r.revision++;r.changedAt=Date.now();}
+        if(records.slice(0,100).some(m=>!isOverlayMutation(m))){r.revision++;r.changedAt=Date.now();}
       });
       r.observer.observe(root,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['hidden','aria-hidden','aria-expanded']});
       state.reading=r;
@@ -704,8 +1191,10 @@
       r.prepared={...status(),title:document.title.slice(0,240),blocks,outline,characters,truncated,extractionMs:Math.round(performance.now()-started)};
     }
     const video=state.playback?.url===location.href?state.playback.video:document.querySelector('video');
-    if (document.body) ensureSelectionAssist();
-    return JSON.stringify({...r.prepared,...status(),readyState:document.readyState,video:video?{elementId:id(video),currentTime:video.currentTime,duration:Number.isFinite(video.duration)&&video.duration>0?video.duration:null,paused:video.paused}:null,videoLearningMetadata:video?videoLearningMetadata():undefined});
+    if (document.body) ensureSelectionAssist(request.lang);
+    const siteFields=extractSiteFields(request.siteExtract);
+    const activeAdapterId=activeSiteAdapter()?.id||undefined;
+    return JSON.stringify({...r.prepared,...status(),readyState:document.readyState,video:video?{elementId:id(video),currentTime:video.currentTime,duration:Number.isFinite(video.duration)&&video.duration>0?video.duration:null,paused:video.paused}:null,videoLearningMetadata:video?videoLearningMetadata():undefined,siteFields,activeAdapterId});
   }
   if (request.operation === 'highlights_clear') {
     state.highlights?.dispose(); state.highlights = null;
@@ -715,11 +1204,12 @@
     if (request.url !== location.href || request.documentId !== state.documentId) throw new Error('页面已变化，请重新读取后高亮');
     if (!Array.isArray(request.items) || request.items.length > 8) throw new Error('高亮数量超限或格式无效');
     const normalizeSpace = v => String(v || '').replace(/\s+/g, ' ').trim();
+    const isEn = request.lang === 'en';
     const kinds = {
-      key: {label: '重点', bg: 'rgba(251,191,36,0.22)', chipBg: 'rgba(254,243,199,0.96)', border: 'rgba(217,119,6,0.65)', text: '#92400e', dot: '#d97706'},
-      caution: {label: '注意', bg: 'rgba(248,113,113,0.20)', chipBg: 'rgba(254,226,226,0.96)', border: 'rgba(220,38,38,0.62)', text: '#991b1b', dot: '#dc2626'},
-      concept: {label: '概念', bg: 'rgba(129,140,248,0.20)', chipBg: 'rgba(224,231,255,0.96)', border: 'rgba(79,70,229,0.62)', text: '#3730a3', dot: '#4f46e5'},
-      takeaway: {label: '结论', bg: 'rgba(52,211,153,0.20)', chipBg: 'rgba(209,250,229,0.96)', border: 'rgba(5,150,105,0.62)', text: '#065f46', dot: '#059669'},
+      key: {label: isEn ? 'Key' : '重点', bg: 'rgba(251,191,36,0.22)', chipBg: 'rgba(254,243,199,0.96)', border: 'rgba(217,119,6,0.65)', text: '#92400e', dot: '#d97706'},
+      caution: {label: isEn ? 'Caution' : '注意', bg: 'rgba(248,113,113,0.20)', chipBg: 'rgba(254,226,226,0.96)', border: 'rgba(220,38,38,0.62)', text: '#991b1b', dot: '#dc2626'},
+      concept: {label: isEn ? 'Concept' : '概念', bg: 'rgba(129,140,248,0.20)', chipBg: 'rgba(224,231,255,0.96)', border: 'rgba(79,70,229,0.62)', text: '#3730a3', dot: '#4f46e5'},
+      takeaway: {label: isEn ? 'Takeaway' : '结论', bg: 'rgba(52,211,153,0.20)', chipBg: 'rgba(209,250,229,0.96)', border: 'rgba(5,150,105,0.62)', text: '#065f46', dot: '#059669'},
     };
     const forbidden = 'form,input,textarea,select,[contenteditable="true"],[role="textbox"],[data-safapi-overlay]';
     const canonChar = ch => {
@@ -977,12 +1467,14 @@
         const head = document.createElement('div');
         head.className = 'panel-head';
         const title = document.createElement('span');
-        const label = typeof request.siteLabel === 'string' && request.siteLabel.trim() ? request.siteLabel.trim().slice(0, 24) + '重点提示' : '本页重点提示';
+        const label = typeof request.siteLabel === 'string' && request.siteLabel.trim()
+          ? (isEn ? request.siteLabel.trim().slice(0, 24) + ' Highlights' : request.siteLabel.trim().slice(0, 24) + '重点提示')
+          : (isEn ? 'Page Highlights' : '本页重点提示');
         title.textContent = label + ' (' + activeItems.length + ')';
         const clearBtn = document.createElement('button');
         clearBtn.type = 'button';
         clearBtn.className = 'clear-btn';
-        clearBtn.textContent = '清除高亮';
+        clearBtn.textContent = isEn ? 'Clear' : '清除高亮';
         clearBtn.addEventListener('click', () => { state.highlights?.dispose(); state.highlights = null; });
         head.append(title, clearBtn);
         panel.appendChild(head);
@@ -1017,7 +1509,7 @@
       pi.className = 'pi';
       pi.textContent = 'π';
       const txt = document.createElement('span');
-      txt.textContent = '已标 ' + activeItems.length + ' 处重点';
+      txt.textContent = isEn ? (activeItems.length === 1 ? '1 highlight' : (activeItems.length + ' highlights')) : ('已标 ' + activeItems.length + ' 处重点');
       pill.append(pi, txt);
       pill.addEventListener('click', () => { panelOpen = !panelOpen; renderDock(); });
       dock.appendChild(pill);
@@ -1143,15 +1635,208 @@
     renderAnnotations();
     return JSON.stringify({applied: applied.length, skipped, ids: applied.map(x => x.id), url: location.href, documentId: state.documentId});
   }
+  const txExcludedBase = 'form,input,textarea,select,button,[contenteditable="true"],[role="textbox"],nav,aside,script,style,noscript,iframe,svg,canvas,pre,kbd,samp,math,.katex,.MathJax,[aria-hidden="true"],[data-safapi-overlay]';
+  const ensureTranslationStore = () => {
+    const docKey = docURLKey(location.href);
+    if (!state.translation || state.translation.docKey !== docKey) {
+      state.translation?.dispose?.();
+      const dispose = () => {
+        for (const node of document.querySelectorAll('safapi-tx[data-safapi-overlay="translation"]')) node.remove();
+        for (const node of document.querySelectorAll('[data-safapi-tx-mode]')) node.removeAttribute('data-safapi-tx-mode');
+        for (const st of document.querySelectorAll('style[data-safapi-overlay="translation-style"]')) st.remove();
+      };
+      state.translation = { docKey, cache: new Map(), elements: new Map(), mode: 'off', targetLang: 'zh-Hans', styleEl: null, dispose };
+    }
+    return state.translation;
+  };
+  const ensureTranslationStyle = store => {
+    if (store.styleEl && store.styleEl.isConnected) return store.styleEl;
+    const styleEl = document.createElement('style');
+    styleEl.setAttribute('data-safapi-overlay', 'translation-style');
+    styleEl.textContent = `
+      [data-safapi-tx-mode="bilingual"] > safapi-tx[data-safapi-overlay="translation"]{
+        display:block;
+        margin:0.35em 0 0.15em;
+        padding:0.14em 0 0.14em 0.68em;
+        border-left:2.5px solid rgba(10,92,255,0.48);
+        color:inherit;
+        opacity:0.88;
+        font-size:0.94em;
+        line-height:1.55;
+        font-weight:400;
+        letter-spacing:normal;
+        text-indent:0;
+        white-space:normal;
+      }
+      @media (prefers-color-scheme: dark){
+        [data-safapi-tx-mode="bilingual"] > safapi-tx[data-safapi-overlay="translation"]{
+          border-left-color:rgba(96,165,250,0.65);
+        }
+      }
+      [data-safapi-tx-mode="replace"]{
+        font-size:0 !important;
+        line-height:0 !important;
+        color:transparent !important;
+        letter-spacing:0 !important;
+      }
+      [data-safapi-tx-mode="replace"] > :not([data-safapi-overlay="translation"]){
+        display:none !important;
+      }
+      [data-safapi-tx-mode="replace"] > safapi-tx[data-safapi-overlay="translation"]{
+        display:block !important;
+        margin:0 !important;
+        padding:0 !important;
+        border:none !important;
+        opacity:1 !important;
+        font-size:var(--safapi-fs, 16px) !important;
+        line-height:var(--safapi-lh, 1.6) !important;
+        color:var(--safapi-color, inherit) !important;
+        font-weight:var(--safapi-fw, 400) !important;
+        letter-spacing:var(--safapi-ls, normal) !important;
+        font-family:var(--safapi-ff, inherit) !important;
+        text-indent:0 !important;
+        white-space:normal !important;
+      }
+    `;
+    (document.head || document.documentElement).appendChild(styleEl);
+    store.styleEl = styleEl;
+    return styleEl;
+  };
+  const applyCachedTranslationToElement = (el, translatedText, mode, store) => {
+    if (!el || !el.isConnected) return false;
+    let tx = [...el.children].find(c => c.tagName?.toLowerCase() === 'safapi-tx' && c.getAttribute('data-safapi-overlay') === 'translation');
+    if (!tx) {
+      // Capture typography BEFORE setting replace mode so replaced paragraphs retain exact font metrics.
+      const prevMode = el.getAttribute('data-safapi-tx-mode');
+      if (prevMode === 'replace') el.removeAttribute('data-safapi-tx-mode');
+      const cs = getComputedStyle(el);
+      tx = document.createElement('safapi-tx');
+      tx.setAttribute('data-safapi-overlay', 'translation');
+      tx.style.setProperty('--safapi-fs', cs.fontSize || '16px');
+      tx.style.setProperty('--safapi-lh', (cs.lineHeight && cs.lineHeight !== 'normal') ? cs.lineHeight : '1.6');
+      tx.style.setProperty('--safapi-color', cs.color || 'inherit');
+      tx.style.setProperty('--safapi-fw', cs.fontWeight || '400');
+      tx.style.setProperty('--safapi-ls', cs.letterSpacing || 'normal');
+      if (cs.fontFamily) tx.style.setProperty('--safapi-ff', cs.fontFamily);
+      el.appendChild(tx);
+    }
+    tx.textContent = translatedText;
+    if (mode === 'off') {
+      el.removeAttribute('data-safapi-tx-mode');
+      tx.remove();
+    } else {
+      ensureTranslationStyle(store);
+      el.setAttribute('data-safapi-tx-mode', mode);
+    }
+    return true;
+  };
+  if (request.operation === 'translate_collect') {
+    const store = ensureTranslationStore();
+    const targetLang = String(request.targetLang || 'zh-Hans');
+    const langCache = store.cache.get(targetLang) || new Map();
+    const root = resolveReadingRoot(request.siteExtract) || document.body;
+    if (!root) return JSON.stringify({url: location.href, documentId: state.documentId, blocks: [], cachedCount: langCache.size, sampleText: ''});
+    const extraExcluded = safeExcludeSelectors(request.siteExtract?.excludeSelectors);
+    const txExcluded = extraExcluded.length ? txExcludedBase + ',' + extraExcluded.join(',') : txExcludedBase;
+    const selector = 'h1,h2,h3,h4,h5,h6,p,li,blockquote,figcaption,dt,dd,td,th,summary,[role="heading"]';
+    const rawCandidates = [...root.querySelectorAll(selector)]
+      .filter(el => !el.closest(txExcluded) && visible(el))
+      .slice(0, 1200);
+    const leafCandidates = rawCandidates.filter(el => !rawCandidates.some(other => other !== el && el.contains(other)));
+    const vh = window.innerHeight || document.documentElement?.clientHeight || 900;
+    const viewportOnly = request.viewportOnly === true;
+    const blocks = [];
+    const sampleParts = [];
+    let totalUntranslated = 0;
+    for (const el of leafCandidates) {
+      const value = text(el).replace(/\s+/g, ' ').trim();
+      if (value.length < 2) continue;
+      if (sampleParts.length < 12) sampleParts.push(value.slice(0, 200));
+      const eid = id(el);
+      store.elements.set(eid, el);
+      if (langCache.has(eid)) continue;
+      totalUntranslated++;
+      const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : {top: 0, bottom: 0};
+      const inViewport = rect.bottom >= 0 && rect.top <= vh;
+      const nearViewport = rect.bottom >= -vh * 0.5 && rect.top <= vh * 2.2;
+      if (!viewportOnly || inViewport || nearViewport) {
+        const kind = /^H[1-6]$/.test(el.tagName) ? 'heading' : 'paragraph';
+        blocks.push({elementId: eid, kind, text: value.slice(0, 1800), inViewport, nearViewport, top: Math.round(rect.top || 0)});
+      }
+      if (totalUntranslated >= 240 && (!viewportOnly || blocks.length >= 60)) break;
+    }
+    return JSON.stringify({
+      url: location.href,
+      documentId: state.documentId,
+      targetLang,
+      blocks,
+      cachedCount: langCache.size,
+      totalUntranslated,
+      viewportHeight: Math.round(vh),
+      sampleText: sampleParts.join(' ').slice(0, 1800),
+    });
+  }
+  if (request.operation === 'translate_apply') {
+    if (request.url && docURLKey(request.url) !== docURLKey(location.href)) throw new Error('页面已变化，请重新收集后再应用译文');
+    if (request.documentId && request.documentId !== state.documentId) throw new Error('页面文档已刷新，请重试翻译');
+    const store = ensureTranslationStore();
+    const targetLang = String(request.targetLang || 'zh-Hans');
+    const mode = ['bilingual', 'replace', 'off'].includes(request.mode) ? request.mode : 'bilingual';
+    store.mode = mode;
+    store.targetLang = targetLang;
+    let langCache = store.cache.get(targetLang);
+    if (!langCache) { langCache = new Map(); store.cache.set(targetLang, langCache); }
+    const items = Array.isArray(request.items) ? request.items : [];
+    let applied = 0;
+    for (const item of items) {
+      if (!item || typeof item !== 'object') continue;
+      const eid = typeof item.elementId === 'string' ? item.elementId : '';
+      const translatedText = String(item.text || '').trim();
+      const el = store.elements.get(eid) || state.nodes.get(eid);
+      if (!eid || !translatedText || !el || !el.isConnected || el.closest(txExcludedBase)) continue;
+      langCache.set(eid, translatedText);
+      if (applyCachedTranslationToElement(el, translatedText, mode, store)) applied++;
+    }
+    return JSON.stringify({applied, mode, targetLang, totalCached: langCache.size, url: location.href, documentId: state.documentId});
+  }
+  if (request.operation === 'translate_set_mode') {
+    const store = ensureTranslationStore();
+    const targetLang = String(request.targetLang || store.targetLang || 'zh-Hans');
+    const mode = ['bilingual', 'replace', 'off'].includes(request.mode) ? request.mode : 'off';
+    store.mode = mode;
+    store.targetLang = targetLang;
+    let restoredCount = 0;
+    if (mode === 'off') {
+      for (const node of document.querySelectorAll('safapi-tx[data-safapi-overlay="translation"]')) node.remove();
+      for (const node of document.querySelectorAll('[data-safapi-tx-mode]')) node.removeAttribute('data-safapi-tx-mode');
+    } else {
+      const langCache = store.cache.get(targetLang);
+      if (langCache) {
+        ensureTranslationStyle(store);
+        for (const [eid, translatedText] of langCache) {
+          const el = store.elements.get(eid) || state.nodes.get(eid);
+          if (el && applyCachedTranslationToElement(el, translatedText, mode, store)) restoredCount++;
+        }
+      }
+    }
+    return JSON.stringify({mode, targetLang, restoredCount, url: location.href, documentId: state.documentId});
+  }
+  if (request.operation === 'translate_clear') {
+    state.translation?.dispose?.();
+    state.translation = null;
+    return JSON.stringify({cleared: true, url: location.href, documentId: state.documentId});
+  }
   if (request.operation === 'observe_video') {
     const videos = [...document.querySelectorAll('video,audio')].slice(0, 8).map(el => ({elementId: id(el), currentTime: el.currentTime, paused: el.paused}));
     const liveCaptions = [...document.querySelectorAll('.bili-subtitle-x-subtitle-panel-text,.bpx-player-subtitle-panel-text,.ytp-caption-segment')].filter(visible).map(text).join('\n').slice(0, 4000);
     return JSON.stringify({url: location.href, documentId: state.documentId, videos, liveCaptions});
   }
   if (request.operation === 'inspect') {
-    const root = document.querySelector('article, main, [role="main"]') || document.body;
+    const root = resolveReadingRoot(request.siteExtract);
+    const extraExcluded = safeExcludeSelectors(request.siteExtract?.excludeSelectors);
+    const inspectExcluded = extraExcluded.length ? '[data-safapi-overlay],' + extraExcluded.join(',') : '[data-safapi-overlay]';
     const nodes = [...root.querySelectorAll('h1,h2,h3,h4,h5,h6,p,li,pre,blockquote,td,[role="heading"]')]
-      .filter(el => !el.closest('[data-safapi-overlay]') && visible(el) && text(el).length >= 12).slice(0, 800);
+      .filter(el => !el.closest(inspectExcluded) && visible(el) && text(el).length >= 12).slice(0, 800);
     // Leaf-ish blocks avoid returning a list item and its entire nested list twice.
     let blockBudget = 30000;
     const blocks = nodes.filter(el => !nodes.some(other => other !== el && el.contains(other) && text(other) === text(el)))
@@ -1162,7 +1847,7 @@
     let fieldBudget = 16000;
     const fields = [...document.querySelectorAll('input,textarea,select,[contenteditable="true"],[role="textbox"]')]
       .filter(el => visible(el) && !sensitive(el)).slice(0, 60).map(el => ({
-        elementId: id(el), label: el.getAttribute('aria-label') || el.labels?.[0]?.innerText || el.placeholder || el.name || el.id || '未命名字段',
+        elementId: id(el), label: el.getAttribute('aria-label') || el.labels?.[0]?.innerText || el.placeholder || el.name || el.id || (pageIsEn ? 'Unnamed field' : '未命名字段'),
         type: el.isContentEditable ? 'contenteditable' : (el.type || el.tagName.toLowerCase()), value: (() => { const v = fieldValue(el).slice(0, Math.min(8000, fieldBudget)); fieldBudget -= v.length; return v; })(),
         options: el.tagName === 'SELECT' ? [...el.options].slice(0, 80).map(o => ({value: o.value, label: o.label})) : undefined
       }));
@@ -1175,8 +1860,11 @@
     const liveCaptions = [...document.querySelectorAll('.bili-subtitle-x-subtitle-panel-text,.bpx-player-subtitle-panel-text,.ytp-caption-segment,[aria-live="polite"][data-caption]')]
       .filter(visible).map(text).join('\n').slice(0, 4000);
     const body = text(root).slice(0, 60000);
+    const siteFields = extractSiteFields(request.siteExtract);
+    const activeAdapterId = activeSiteAdapter()?.id || undefined;
     return JSON.stringify({documentId: state.documentId, title: document.title.slice(0, 500), url: location.href,
       selection: String(window.getSelection?.() || '').slice(0, 8000), excerpt: body, blocks, fields, links, videos, liveCaptions, videoLearningMetadata:videos.length?videoLearningMetadata():undefined,
+      siteFields, activeAdapterId,
       limitations: ['Only rendered DOM and accessible text tracks; no audio transcription, OCR, cross-origin frames or unopened mail history.', 'Block list and page text are bounded.']});
   }
   if (request.url !== location.href || request.documentId !== state.documentId) throw new Error('页面已变化，请重新读取后操作');

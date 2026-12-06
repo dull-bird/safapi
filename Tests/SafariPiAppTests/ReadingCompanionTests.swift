@@ -272,4 +272,39 @@ import SafariPiCore
         reader.excludeSite("https://example.org/article")
         #expect(reader.friendlyStatus(url: "https://example.org/article") == "此网站已设为不自动读取。")
     }
+
+    @Test func emptyBodyFormPageDoesNotTriggerProactiveOverviewJustBecauseTitleIsNonEmpty() async throws {
+        let name = "SafaPiTests." + UUID().uuidString
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name); try? FileManager.default.removeItem(at: root) }
+
+        let bridge = FakeReadingBridge()
+        bridge.text = ""
+        let reader = ReadingCompanion(
+            bridge: bridge,
+            defaults: defaults,
+            profileFile: root.appendingPathComponent("profile.json"),
+            memoryFile: root.appendingPathComponent("memory.json")
+        )
+        reader.globalObservation = true
+        reader.proactiveEnabled = true
+
+        let formTab = TrackedTabInfo(
+            id: "1:9",
+            windowId: 1,
+            tabIndex: 9,
+            title: "Contact Sales Form",
+            url: "https://httpbin.org/forms/post",
+            host: "httpbin.org",
+            isActive: true
+        )
+        await reader.prepare(formTab)
+        #expect(reader.proactiveContext() == nil)
+
+        bridge.revision = 1
+        bridge.text = "Detailed readable body text that exceeds sixteen characters."
+        await reader.prepare(formTab, now: Date().addingTimeInterval(120))
+        #expect(reader.proactiveContext() != nil)
+    }
 }

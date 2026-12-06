@@ -8,6 +8,8 @@ struct PiChatView: View {
     @ObservedObject var tabMonitor: SafariTabMonitor
     @ObservedObject var permissions: PermissionsManager
     @Binding var stagedAttachments: [SafariContextAttachment]
+    var translator: PageTranslationController? = nil
+    var composerFocusNonce: UUID = UUID()
     let onStageAttachment: (SafariContextAttachment) -> Void
     let onOpenTabsPopover: () -> Void
     var onNewConversation: () -> Void = {}
@@ -16,6 +18,8 @@ struct PiChatView: View {
     @AppStorage("SafaPi.showProcessRecords") private var showProcessRecords = false
     @AppStorage("SafaPi.chatFontSize") private var fontSize = ChatTypography.defaultSize
     @AppStorage("SafaPi.fontFamily") private var fontFamilyRaw = InterfaceFontFamily.system.rawValue
+    @AppStorage(AppLanguage.defaultsKey) private var appLanguageRaw = AppLanguage.zhHans.rawValue
+    private var lang: ResolvedAppLanguage { AppLanguage.from(raw: appLanguageRaw).resolved() }
     @StateObject private var transcriptCache = TranscriptPresentationCache()
     @State private var scopeDrafts: [String: String] = [:]
     @State private var cancelledScopePreparations: [String: PendingPromptPresentation] = [:]
@@ -44,18 +48,61 @@ struct PiChatView: View {
                 workspace: tabMonitor.workspace,
                 backend: piBackend,
                 tabs: tabMonitor,
+                translator: translator,
                 onNewConversation: onNewConversation
             )
-            ReadingCompanionCard(companion: tabMonitor.companion, tab: tabMonitor.registry.activeTab,
-                                 icon: tabMonitor.websiteIcon, permitsIcon: tabMonitor.permitsWebsiteIcon,
-                                 onRetry: { Task { await tabMonitor.retryCurrentPage() } })
-            VideoCompanionView(companion: tabMonitor.companion, tab: tabMonitor.registry.activeTab,
-                               modelName: piBackend.currentDisplayModelName)
+            if tabMonitor.workspace.isViewingHistoricalOverride {
+                HStack(spacing: 7) {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .foregroundStyle(.secondary)
+                        .font(.system(size: 12))
+                    Text(L10n.t("正在浏览已保存的历史对话，未自动附带当前网页正文", "Viewing archived chat; active Safari page content is isolated", lang))
+                        .safapiFont(.small)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+            } else {
+                ReadingCompanionCard(companion: tabMonitor.companion, tab: tabMonitor.registry.activeTab,
+                                     icon: tabMonitor.websiteIcon, permitsIcon: tabMonitor.permitsWebsiteIcon,
+                                     onRetry: { Task { await tabMonitor.retryCurrentPage() } })
+            }
+            VideoCompanionView(
+                companion: tabMonitor.companion,
+                tab: tabMonitor.registry.activeTab,
+                modelName: piBackend.currentDisplayModelName,
+                onTimelineSummary: {
+                    triggerQuickAction(PageIntentSuggestions.videoTimelineSummaryAction(language: lang))
+                },
+                onGenerateChapters: {
+                    tabMonitor.companion.requestAutoChaptersRefresh()
+                }
+            )
             transcriptScrollArea
+
+            if !piBackend.displayedA2UISurfaces.isEmpty {
+                Divider()
+                A2UISurfaceDeckView(
+                    surfaces: piBackend.displayedA2UISurfaces,
+                    lang: lang,
+                    isSubmitting: isPreparingPrompt || isCapturingContext || piBackend.isSwitchingConversation || piBackend.isStoppingNativeConversation || piBackend.connectionState != .ready,
+                    onUpdateData: { surfaceId, path, value in
+                        piBackend.updateA2UIDataValue(surfaceId: surfaceId, path: path, value: value)
+                    },
+                    onDismiss: { surfaceId in
+                        piBackend.dismissA2UISurface(surfaceId: surfaceId)
+                    },
+                    onAction: handleA2UIAction
+                )
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+            }
 
             if let dialog = piBackend.displayedExtensionDialog {
                 Divider()
-                ExtensionUIDialogCard(request: dialog) { value, confirmed, cancelled in
+                ExtensionUIDialogCard(request: dialog, lang: lang) { value, confirmed, cancelled in
                     piBackend.respondToExtensionDialog(
                         value: value,
                         confirmed: confirmed,
@@ -126,7 +173,7 @@ struct PiChatView: View {
                         Task { await piBackend.selectBackend(kind) }
                     } label: {
                         HStack {
-                            Text(installed ? kind.displayName : "\(kind.displayName)（未安装）")
+                            Text(installed ? kind.displayName : L10n.t("\(kind.displayName)（未安装）", "\(kind.displayName) (Not Installed)", lang))
                             if piBackend.activeBackend == kind {
                                 Image(systemName: "checkmark")
                             }
@@ -142,18 +189,20 @@ struct PiChatView: View {
                         .font(.system(size: 8, weight: .semibold))
                         .foregroundStyle(.secondary)
                 }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .frame(minHeight: 22)
                 .background(Color.secondary.opacity(0.12), in: Capsule())
+                .overlay(Capsule().stroke(SafaPiTheme.line.opacity(0.55), lineWidth: 0.75))
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
-            .help("切换 AI 后端（AGY、Pi 或其他已安装的 ACP 代理）")
-            .disabled(!piBackend.mayChangeNativeConfiguration)
+            .help(L10n.t("切换 AI 后端（AGY、Pi 或其他已安装的 ACP 代理）", "Switch AI backend (AGY, Pi, or installed ACP agents)", lang))
+            .disabled(!piBackend.maySwitchBackendOrRuntime)
 
             Menu {
                 if piBackend.availableModels.isEmpty {
-                    Button(piBackend.connectionState == .ready ? "暂无可用模型" : "连接 \(piBackend.activeBackend.shortName) 并读取模型") {
+                    Button(piBackend.connectionState == .ready ? L10n.t("暂无可用模型", "No available models", lang) : L10n.t("连接 \(piBackend.activeBackend.shortName) 并读取模型", "Connect \(piBackend.activeBackend.shortName) & Load Models", lang)) {
                         Task { try? await piBackend.startIfNeeded() }
                     }
                 } else {
@@ -184,17 +233,19 @@ struct PiChatView: View {
                 }
             } label: {
                 HStack(spacing: 4) {
-                    Text(piBackend.currentDisplayModelName)
+                    Text(piBackend.currentDisplayModelName(for: lang))
                         .safapiFont(.body, weight: .medium)
                         .lineLimit(1)
                     Image(systemName: "chevron.up.chevron.down")
                         .safapiFont(.small)
                         .foregroundStyle(.secondary)
                 }
+                .padding(.vertical, 3)
+                .frame(minHeight: 22)
             }
             .menuStyle(.borderlessButton)
             .fixedSize(horizontal: false, vertical: true)
-            .help("按供应商选择模型；勾选为当前运行连接的模型，生成期间保持不变")
+            .help(L10n.t("按供应商选择模型；勾选为当前运行连接的模型，生成期间保持不变", "Choose model by provider (locked during active generation)", lang))
             .disabled(!piBackend.mayChangeNativeConfiguration)
 
             if piBackend.availableThinkingLevels.count > 1 {
@@ -204,7 +255,7 @@ struct PiChatView: View {
                             Task { await piBackend.selectThinkingLevel(level) }
                         } label: {
                             HStack {
-                                Text("思考: \(level)")
+                                Text(L10n.t("思考: \(level)", "Thinking: \(level)", lang))
                                 if piBackend.sessionState?.thinkingLevel == level {
                                     Image(systemName: "checkmark")
                                 }
@@ -214,13 +265,15 @@ struct PiChatView: View {
                 } label: {
                     Text(piBackend.sessionState?.thinkingLevel ?? "off")
                         .safapiFont(.small)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .frame(minHeight: 22)
                         .background(Color.secondary.opacity(0.12), in: Capsule())
+                        .overlay(Capsule().stroke(SafaPiTheme.line.opacity(0.55), lineWidth: 0.75))
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
-                .help("切换思考深度，生成期间保持不变")
+                .help(L10n.t("切换思考深度，生成期间保持不变", "Adjust reasoning depth", lang))
                 .disabled(!piBackend.mayChangeNativeConfiguration)
             }
 
@@ -241,10 +294,13 @@ struct PiChatView: View {
                 }
             } label: {
                 Image(systemName: piBackend.connectionState == .stopped ? "play.circle" : "power")
-                    .foregroundStyle(piBackend.connectionState == .stopped ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(piBackend.connectionState == .stopped ? SafaPiTheme.accent : SafaPiTheme.muted)
+                    .frame(minWidth: 24, minHeight: 22)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.borderless)
-            .help(piBackend.connectionState == .stopped ? "启动 \(piBackend.activeBackend.displayName) 后台进程" : "停止 \(piBackend.activeBackend.displayName) 后台进程")
+            .buttonStyle(SafaPiInteractiveButtonStyle())
+            .accessibilityLabel(piBackend.connectionState == .stopped ? L10n.t("启动后台进程", "Start backend", lang) : L10n.t("停止后台进程", "Stop backend", lang))
+            .help(piBackend.connectionState == .stopped ? L10n.t("启动 \(piBackend.activeBackend.displayName) 后台进程", "Start \(piBackend.activeBackend.displayName)", lang) : L10n.t("停止 \(piBackend.activeBackend.displayName) 后台进程", "Stop \(piBackend.activeBackend.displayName)", lang))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
@@ -265,7 +321,35 @@ struct PiChatView: View {
     // MARK: - Transcript
 
     private var presentedTranscript: PiChatTranscript {
-        pendingPrompt?.project(piBackend.displayedTranscript, currentOrigin: piBackend.captureConversationOrigin()) ?? piBackend.displayedTranscript
+        pendingPrompt?.project(piBackend.displayedTranscript, currentOrigin: piBackend.captureConversationOrigin(), language: lang) ?? piBackend.displayedTranscript
+    }
+
+    private var contextualEmptyMessage: String {
+        let status = tabMonitor.companion.proactiveStatus
+        let isPreparingOverview = !status.isEmpty && (
+            status.contains("准备") || status.contains("生成") || status.contains("读取") || status.contains("等待") ||
+            status.contains("Preparing") || status.contains("Generating") || status.contains("Loading") || status.contains("Waiting")
+        )
+        if isPreparingOverview {
+            return L10n.t("正在帮你先看这页，重点马上就来…", "Skimming this page for you, highlights coming right up…", lang)
+        }
+        if let tab = tabMonitor.registry.activeTab, VideoSite.detect(tab.url) != nil, !tabMonitor.companion.videoActivated {
+            return L10n.t("点开播放，我就能边看边给你划重点、发弹幕；现在直接聊这支视频也行。", "Hit play for live notes and danmaku, or ask anything about this video right now.", lang)
+        }
+        return L10n.t("逛到哪，聊到哪。想看总结、划重点，或者有哪段没看懂，直接问我就行。", "Read anything, ask anything. Want the gist, key takeaways, or a plain breakdown? Just ask.", lang)
+    }
+
+    private var inlineThinkingActivity: String? {
+        if let label = pendingPrompt?.stage.label(for: lang) {
+            return label
+        }
+        if isPreparingPrompt, let submissionStatus {
+            return submissionStatus
+        }
+        if pendingPrompt == nil, submissionStatus == nil, piBackend.analysisPhase == "running", !piBackend.analysisStatus.isEmpty {
+            return piBackend.analysisStatus
+        }
+        return piBackend.displayedTranscript.inlineThinkingActivityLabel(isPreparingPrompt: isPreparingPrompt, language: lang)
     }
 
     private var transcriptScrollArea: some View {
@@ -274,14 +358,17 @@ struct PiChatView: View {
             payload: ChatTranscriptPayload(transcript: transcript,
                 scopeKey: piBackend.displayedConversationScope + "/" + piBackend.conversationGeneration.uuidString,
                 fontSize: fontSize, fontFamily: InterfaceFontFamily.from(raw: fontFamilyRaw),
+                language: lang.rawValue,
                 showProcessRecords: showProcessRecords, collapsed: collapsedEntryIds,
-                emptyWarning: piBackend.detectedPiPath == nil ? "未检测到本地 \(piBackend.activeBackend.displayName) 命令，请先确认已安装并配置好认证，或在顶部切换其他后端。" : nil,
+                emptyMessage: contextualEmptyMessage,
+                emptyWarning: piBackend.detectedPiPath == nil ? L10n.t("未检测到本地 \(piBackend.activeBackend.displayName) 命令，请先确认已安装并配置好认证，或在顶部切换其他后端。", "Local \(piBackend.activeBackend.displayName) CLI not detected; verify installation or switch backend above.", lang) : nil,
+                liveActivity: inlineThinkingActivity,
                 cache: transcriptCache, page: historyPage),
             originals: transcript.entries,
             onLink: tabMonitor.openChatLink,
             onQuote: { entry in
                 guard !piBackend.isSwitchingConversation else { return }
-                onStageAttachment(.chatQuote(role: entry.role == .user ? "你" : "SafaPi", text: entry.plainText))
+                onStageAttachment(.chatQuote(role: entry.role == .user ? L10n.t("你", "You", lang) : "SafaPi", text: entry.plainText))
             },
             onToggleCollapse: { id in
                 if !collapsedEntryIds.insert(id).inserted { collapsedEntryIds.remove(id) }
@@ -300,23 +387,19 @@ struct PiChatView: View {
                     Text(piBackend.backgroundConversationStatus)
                         .safapiFont(.small).foregroundStyle(SafaPiTheme.muted)
                     Spacer(minLength: 0)
-                    Button("查看原会话") {
+                    Button(L10n.t("去看看", "View", lang)) {
                         tabMonitor.workspace.selectHistoricalConversation(piBackend.conversationScope, registry: tabMonitor.registry)
-                    }.controlSize(.mini)
-                    Button("停止原会话") { stopNativeRun() }
-                        .controlSize(.mini).disabled(piBackend.isStoppingNativeConversation)
-                        .help("仅停止原会话，不发送或清空当前草稿")
+                    }.controlSize(.small)
+                    Button(L10n.t("停止", "Stop", lang)) { stopNativeRun() }
+                        .controlSize(.small).disabled(piBackend.isStoppingNativeConversation)
+                        .help(L10n.t("停止上一页的回答，不会清空这里输入的内容", "Stop the other page's reply without clearing your input", lang))
                 }
             }
-            if let activity = pendingPrompt?.stage.label ?? submissionStatus ?? piBackend.displayedTranscript.liveActivityLabel(isPreparingPrompt: isPreparingPrompt) {
-                HStack(spacing: 7) {
-                    if submissionStatus == nil { ProgressView().controlSize(.mini) }
-                    Text(pendingPrompt == nil && submissionStatus == nil && piBackend.analysisPhase == "running" ? piBackend.analysisStatus : activity).safapiFont(.small).foregroundStyle(SafaPiTheme.muted).lineLimit(1)
-                    Spacer(minLength: 0)
-                }
-                .frame(height: 20)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("生成状态：" + activity)
+            if !isPreparingPrompt, let status = submissionStatus, !status.isEmpty {
+                Text(status)
+                    .safapiFont(.small)
+                    .foregroundStyle(SafaPiTheme.muted)
+                    .lineLimit(2)
             }
             if !piBackend.isSwitchingConversation, !piBackend.analysisStatus.isEmpty, piBackend.analysisPhase != "running" {
                 Text(piBackend.analysisStatus).safapiFont(.small).foregroundStyle(SafaPiTheme.muted).textSelection(.enabled)
@@ -327,11 +410,11 @@ struct PiChatView: View {
                         .safapiFont()
                         .foregroundStyle(.orange)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(contextError.localizedDescription)
+                        Text(contextError.localizedMessage(for: lang))
                             .safapiFont(.small)
                             .foregroundStyle(.secondary)
                         if contextError == .javascriptFromAppleEventsDisabled {
-                            Button("改附当前页链接") {
+                            Button(L10n.t("改附当前页链接", "Attach Link Only", lang)) {
                                 self.contextError = nil
                                 startAttachmentCapture(body: false)
                             }
@@ -344,8 +427,11 @@ struct PiChatView: View {
                     } label: {
                         Image(systemName: "xmark")
                             .safapiFont(.small)
+                            .frame(minWidth: 20, minHeight: 20)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(SafaPiInteractiveButtonStyle())
+                    .accessibilityLabel(L10n.t("关闭提示", "Dismiss notice", lang))
                 }
                 .padding(8)
                 .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
@@ -355,7 +441,7 @@ struct PiChatView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(stagedAttachments) { item in
-                            let summary = item.summary
+                            let summary = item.summary(for: lang)
                             HStack(spacing: 4) {
                                 Image(systemName: iconName(for: summary.kind))
                                     .safapiFont(.small)
@@ -368,12 +454,17 @@ struct PiChatView: View {
                                     Image(systemName: "xmark.circle.fill")
                                         .safapiFont(.small)
                                         .foregroundStyle(.secondary)
+                                        .frame(minWidth: 20, minHeight: 20)
+                                        .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(SafaPiInteractiveButtonStyle())
+                                .accessibilityLabel(L10n.t("移除附件", "Remove attachment", lang))
                             }
                             .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Color.secondary.opacity(0.12), in: Capsule())
+                            .padding(.vertical, 4)
+                            .background(SafaPiTheme.accent.opacity(0.11), in: Capsule())
+                            .overlay(Capsule().stroke(SafaPiTheme.accent.opacity(0.32), lineWidth: 0.75))
+                            .help(attachmentTooltip(for: item))
                         }
                     }
                 }
@@ -382,6 +473,7 @@ struct PiChatView: View {
             if !piBackend.displayedTranscript.isStreaming, !isPreparingPrompt, !piBackend.isSwitchingConversation {
                 QuickActionSuggestionsBar(
                     companion: tabMonitor.companion,
+                    sitePacks: tabMonitor.sitePacks,
                     activeTab: tabMonitor.registry.activeTab,
                     usedActionIDs: usedQuickActionIDs,
                     onSelect: triggerQuickAction
@@ -389,15 +481,15 @@ struct PiChatView: View {
             }
 
             VStack(spacing: 4) {
-                ChatComposerField(text: $draft, placeholder: piBackend.displayedTranscript.isStreaming ? "输入追问…" : "输入问题…") { mode in
+                ChatComposerField(text: $draft, focusNonce: composerFocusNonce, placeholder: piBackend.displayedTranscript.isStreaming ? L10n.t("顺着往下问…", "Ask a follow-up…", lang) : L10n.t("想聊点什么？直接问就行…", "Ask anything about this page…", lang)) { mode in
                     submitDraft(streamingBehavior: mode == .steer ? .steer : nil)
                 }
                 HStack(alignment: .center, spacing: 8) {
                     Menu {
-                        Button("加入当前选中文字 (⌥⇧A)") { startSelectionCapture() }
-                        Button("添加当前页引用") { startAttachmentCapture(body: true) }
-                        Button("添加网页链接") { startAttachmentCapture(body: false) }
-                        Button("浏览标签页", action: onOpenTabsPopover)
+                        Button(L10n.t("加入当前选中文字 (⌥⇧A)", "Add Current Selection (⌥⇧A)", lang)) { startSelectionCapture() }
+                        Button(L10n.t("添加当前页引用", "Attach Page Excerpt", lang)) { startAttachmentCapture(body: true) }
+                        Button(L10n.t("添加网页链接", "Attach Page Link", lang)) { startAttachmentCapture(body: false) }
+                        Button(L10n.t("浏览标签页", "Browse Safari Tabs", lang), action: onOpenTabsPopover)
                     } label: {
                         Group {
                             if isCapturingContext { ProgressView().controlSize(.small) }
@@ -405,14 +497,19 @@ struct PiChatView: View {
                         }.frame(width: 28, height: 28)
                     }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                    .help("添加引用、网页链接或浏览标签页")
+                    .accessibilityLabel(L10n.t("添加", "Attach", lang))
+                    .help(L10n.t("添加引用、网页链接或浏览标签页", "Attach quote, page context, or browse tabs", lang))
                     .disabled(piBackend.isSwitchingConversation || piBackend.isStoppingNativeConversation)
                     Spacer(minLength: 0)
                     if piBackend.displayedTranscript.isStreaming || isPreparingPrompt {
                         if !isPreparingPrompt && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             Button { submitDraft(streamingBehavior: .followUp) } label: {
                                 Image(systemName: "arrow.up").font(.system(size: 14, weight: .semibold)).frame(width: 28, height: 28)
-                            }.buttonStyle(.plain).disabled(piBackend.isStoppingNativeConversation).help("排队追问")
+                            }
+                            .buttonStyle(SafaPiInteractiveButtonStyle())
+                            .disabled(piBackend.isStoppingNativeConversation)
+                            .accessibilityLabel(L10n.t("排队追问", "Queue follow-up", lang))
+                            .help(L10n.t("排队追问", "Queue follow-up", lang))
                         }
                         Button {
                             cancelPendingSubmission(restoreDraft: true); tabMonitor.pauseOperations()
@@ -421,14 +518,22 @@ struct PiChatView: View {
                             Image(systemName: "stop.fill").font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(SafaPiTheme.error).frame(width: 28, height: 28)
                                 .background(SafaPiTheme.tint, in: RoundedRectangle(cornerRadius: 8))
-                        }.buttonStyle(.plain).disabled(piBackend.isStoppingNativeConversation).help("停止当前生成")
+                        }
+                        .buttonStyle(SafaPiInteractiveButtonStyle())
+                        .disabled(piBackend.isStoppingNativeConversation)
+                        .accessibilityLabel(L10n.t("停止当前生成", "Stop generating", lang))
+                        .help(L10n.t("停止当前生成", "Stop generating", lang))
                     } else {
                         Button { submitDraft() } label: {
                             Image(systemName: "arrow.up").font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(canSend ? Color.white : SafaPiTheme.muted)
+                                .foregroundStyle(canSend ? SafaPiTheme.onAccent : SafaPiTheme.muted)
                                 .frame(width: 28, height: 28)
                                 .background(canSend ? SafaPiTheme.accent : SafaPiTheme.tint, in: RoundedRectangle(cornerRadius: 8))
-                        }.buttonStyle(.plain).disabled(!canSend).help("发送 (Enter)")
+                        }
+                        .buttonStyle(SafaPiInteractiveButtonStyle())
+                        .disabled(!canSend)
+                        .accessibilityLabel(L10n.t("发送", "Send", lang))
+                        .help(L10n.t("发送 (Enter)", "Send (Enter)", lang))
                     }
                 }.padding(.horizontal, 6).padding(.bottom, 4)
             }
@@ -442,6 +547,22 @@ struct PiChatView: View {
 
     private var canSend: Bool {
         !piBackend.isSwitchingConversation && !piBackend.isStoppingNativeConversation && !isPreparingPrompt && !isCapturingContext && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !stagedAttachments.isEmpty)
+    }
+
+    private func attachmentTooltip(for item: SafariContextAttachment) -> String {
+        switch item {
+        case .webSelection(let text, let title, _):
+            let header = title.isEmpty ? "" : "\(title)\n"
+            return header + String(text.prefix(400))
+        case .tabMetadata(let tab):
+            return "\(tab.title)\n\(tab.url)"
+        case .pageContent(let page):
+            return "\(page.title)\n\(page.url)"
+        case .workspaceTabs(let tabs):
+            return tabs.prefix(8).map(\.title).joined(separator: "\n")
+        case .chatQuote(_, let text):
+            return String(text.prefix(400))
+        }
     }
 
     private func iconName(for kind: ChatAttachmentSummary.Kind) -> String {
@@ -478,21 +599,89 @@ struct PiChatView: View {
     }
 
     private func triggerQuickAction(_ action: ChatQuickAction) {
+        if let rawA2UI = action.a2uiSurfaceJSON,
+           let payload = try? JSONSerialization.jsonObject(with: Data(rawA2UI.utf8)) as? [String: Any] {
+            _ = piBackend.applyA2UIBridgeOperation(payload, scope: piBackend.displayedConversationScope)
+            return
+        }
         guard !piBackend.isSwitchingConversation, !piBackend.isStoppingNativeConversation, !isPreparingPrompt, !isCapturingContext else { return }
+        if action.id == "local-video-timeline-summary" || action.id.hasSuffix("-timeline") {
+            triggerTimelineSummary(action: action)
+            return
+        }
         usedQuickActionIDs.insert(action.id)
         let extra = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let composed = extra.isEmpty ? action.prompt : "\(action.prompt)\n\n补充说明：\(extra)"
-        submitDraft(overrideText: composed)
+        let composed = extra.isEmpty ? action.prompt : "\(action.prompt)\n\n\(L10n.t("补充说明：", "Additional note: ", lang))\(extra)"
+        submitDraft(overrideText: composed, displayText: extra.isEmpty ? action.label : nil)
     }
 
-    private func submitDraft(streamingBehavior: PiStreamingBehavior? = nil, overrideText: String? = nil) {
+    private func triggerTimelineSummary(action: ChatQuickAction) {
+        let extra = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tab = tabMonitor.registry.activeTab
+        let sourceTitle = tab?.title ?? ""
+        let sourceURL = tab?.url ?? ""
+        if extra.isEmpty && !piBackend.displayedTranscript.isStreaming,
+           let origin = piBackend.captureConversationOrigin() {
+            if let preloaded = tabMonitor.companion.preloadedTimelineSummary,
+               piBackend.deliverPreloadedTimelineSummary(
+                   userDisplayText: action.label,
+                   summary: preloaded,
+                   model: tabMonitor.companion.preloadedTimelineSummaryModel,
+                   sourceTitle: sourceTitle,
+                   sourceURL: sourceURL,
+                   expectedOrigin: origin
+               ) {
+                usedQuickActionIDs.insert(action.id)
+                return
+            }
+            if tabMonitor.companion.videoChaptersLoading {
+                usedQuickActionIDs.insert(action.id)
+                let nonce = UUID(); submissionNonce = nonce
+                isPreparingPrompt = true
+                submissionStatus = L10n.t("正在完成时间轴总结预加载…", "Finishing timeline summary preload…", lang)
+                submissionTask = Task {
+                    let deadline = Date().addingTimeInterval(12)
+                    while Date() < deadline && !Task.isCancelled && submissionNonce == nonce && piBackend.acceptsConversationOrigin(origin) {
+                        if let preloaded = tabMonitor.companion.preloadedTimelineSummary {
+                            if submissionNonce == nonce {
+                                isPreparingPrompt = false; submissionStatus = nil; submissionTask = nil; submissionNonce = nil
+                            }
+                            if piBackend.deliverPreloadedTimelineSummary(
+                                userDisplayText: action.label,
+                                summary: preloaded,
+                                model: tabMonitor.companion.preloadedTimelineSummaryModel,
+                                sourceTitle: sourceTitle,
+                                sourceURL: sourceURL,
+                                expectedOrigin: origin
+                            ) {
+                                return
+                            }
+                            break
+                        }
+                        if !tabMonitor.companion.videoChaptersLoading { break }
+                        try? await Task.sleep(for: .milliseconds(200))
+                    }
+                    guard !Task.isCancelled, submissionNonce == nonce else { return }
+                    isPreparingPrompt = false; submissionStatus = nil; submissionTask = nil; submissionNonce = nil
+                    guard piBackend.acceptsConversationOrigin(origin) else { return }
+                    submitDraft(overrideText: action.prompt, displayText: action.label)
+                }
+                return
+            }
+        }
+        usedQuickActionIDs.insert(action.id)
+        let composed = extra.isEmpty ? action.prompt : "\(action.prompt)\n\n\(L10n.t("补充说明：", "Additional note: ", lang))\(extra)"
+        submitDraft(overrideText: composed, displayText: extra.isEmpty ? action.label : nil)
+    }
+
+    private func submitDraft(streamingBehavior: PiStreamingBehavior? = nil, overrideText: String? = nil, displayText: String? = nil) {
         let effectiveText = overrideText ?? draft
         let hasPayload = !effectiveText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !stagedAttachments.isEmpty
         guard hasPayload, !isPreparingPrompt, !isCapturingContext, !piBackend.isSwitchingConversation, !piBackend.isStoppingNativeConversation else { return }
         historyPage = 0
         piBackend.cancelCompanionIntro()
         guard let origin = piBackend.captureConversationOrigin() else {
-            submissionStatus = "聊天连接尚未就绪，请连接后重试。"
+            submissionStatus = L10n.t("聊天连接尚未就绪，请连接后重试。", "Backend connection is not ready; connect and try again.", lang)
             return
         }
         let pending = PendingPromptPresentation(origin: origin, text: effectiveText, attachments: stagedAttachments)
@@ -525,6 +714,7 @@ struct PiChatView: View {
             }
             accepted = await piBackend.sendPrompt(
                 userText: pending.text,
+                displayText: displayText,
                 attachments: context.attachments,
                 displayedAttachments: pending.attachments,
                 awarenessHeader: context.awareness,
@@ -543,6 +733,58 @@ struct PiChatView: View {
         }
     }
 
+    private func handleA2UIAction(surface: A2UISurface, label: String, action: A2UIActionSpec) -> A2UISurfaceActionFeedback? {
+        if let localKind = action.localKind {
+            switch localKind {
+            case .dismiss:
+                piBackend.dismissA2UISurface(surfaceId: surface.id)
+                return nil
+            case .copyText:
+                let resolved = action.resolvedContext(in: surface.dataModel)["text"]?.stringValue
+                    ?? surface.dataModel["copyText"]?.stringValue
+                    ?? ""
+                guard !resolved.isEmpty else {
+                    return A2UISurfaceActionFeedback(text: L10n.t("没有可复制的文本内容。", "Nothing to copy.", lang), isError: true)
+                }
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(resolved, forType: .string)
+                return A2UISurfaceActionFeedback(text: L10n.t("已复制到剪贴板。", "Copied to clipboard.", lang), isError: false)
+            case .openURL:
+                do {
+                    let url = try action.validatedPublicURL(in: surface.dataModel)
+                    tabMonitor.openChatLink(url)
+                    return nil
+                } catch {
+                    return A2UISurfaceActionFeedback(text: L10n.t("仅允许打开公开 http(s) 网页。", "Only public http(s) links are allowed.", lang), isError: true)
+                }
+            }
+        }
+        guard !isPreparingPrompt,
+              !isCapturingContext,
+              !piBackend.isSwitchingConversation,
+              !piBackend.isStoppingNativeConversation,
+              piBackend.connectionState == .ready,
+              piBackend.captureConversationOrigin() != nil,
+              let dispatched = piBackend.a2uiStore.formatUserAction(
+                scope: piBackend.displayedConversationScope,
+                surfaceId: surface.id,
+                buttonLabel: label,
+                action: action,
+                language: lang
+              ) else {
+            return nil
+        }
+        submitDraft(
+            streamingBehavior: piBackend.displayedTranscript.isStreaming ? .followUp : nil,
+            overrideText: dispatched.agentPrompt,
+            displayText: dispatched.displayText
+        )
+        if action.dismissOnSubmit {
+            piBackend.dismissA2UISurface(surfaceId: surface.id)
+        }
+        return nil
+    }
+
     private func finishPendingDiscussion() {
         guard !piBackend.isSwitchingConversation, !piBackend.displayedTranscript.isStreaming, let candidate = pendingDiscussion else { return }
         guard let answer = candidate.completedAnswer(in: piBackend.displayedTranscript, currentScope: piBackend.displayedConversationScope) else { return }
@@ -558,7 +800,11 @@ struct PiChatView: View {
             do {
                 let attachment = try await ScopedAttachmentCapture.run(origin: origin, current: piBackend.captureConversationOrigin) {
                     guard let captured = try await tabMonitor.captureActiveSelection(includeLive: true) else {
-                        throw SafariContextError.executionFailed("当前 Safari 页面没有选中文字；你也可以在网页选中文字后右键选“服务 → 加入 SafaPi 对话”，或点网页里的“π 加入 SafaPi”。")
+                        throw SafariContextError.executionFailed(L10n.t(
+                            "当前 Safari 页面没有选中文字；可在网页划词后点击浮现的“π 加入 SafaPi”或按 ⌥⇧A。",
+                            "No text selected in Safari. Select text on the page and click the floating \"π Add\" pill or press ⌥⇧A.",
+                            lang
+                        ))
                     }
                     return captured
                 }
@@ -599,6 +845,7 @@ struct PiChatView: View {
 
 private struct ExtensionUIDialogCard: View {
     let request: PiExtensionUIRequest
+    let lang: ResolvedAppLanguage
     let onRespond: (_ value: String?, _ confirmed: Bool?, _ cancelled: Bool) -> Void
 
     @State private var inputText: String = ""
@@ -618,12 +865,12 @@ private struct ExtensionUIDialogCard: View {
             switch request.method {
             case "confirm":
                 HStack(spacing: 8) {
-                    Button("确认") { onRespond(nil, true, false) }
+                    Button(L10n.t("确认", "Allow", lang)) { onRespond(nil, true, false) }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
-                    Button("拒绝") { onRespond(nil, false, false) }
+                    Button(L10n.t("拒绝", "Deny", lang)) { onRespond(nil, false, false) }
                         .controlSize(.small)
-                    Button("取消") { onRespond(nil, nil, true) }
+                    Button(L10n.t("取消", "Cancel", lang)) { onRespond(nil, nil, true) }
                         .controlSize(.small)
                 }
 
@@ -635,13 +882,13 @@ private struct ExtensionUIDialogCard: View {
                         }
                         .controlSize(.small)
                     }
-                    Button("取消") { onRespond(nil, nil, true) }
+                    Button(L10n.t("取消", "Cancel", lang)) { onRespond(nil, nil, true) }
                         .controlSize(.mini)
                         .foregroundStyle(.secondary)
                 }
 
             default:
-                TextField(request.placeholder ?? "请输入…", text: $inputText, axis: .vertical)
+                TextField(request.placeholder ?? L10n.t("请输入…", "Enter value…", lang), text: $inputText, axis: .vertical)
                     .textFieldStyle(.roundedBorder)
                     .lineLimit(1...4)
                     .onAppear {
@@ -650,10 +897,10 @@ private struct ExtensionUIDialogCard: View {
                         }
                     }
                 HStack(spacing: 8) {
-                    Button("提交") { onRespond(inputText, nil, false) }
+                    Button(L10n.t("提交", "Submit", lang)) { onRespond(inputText, nil, false) }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
-                    Button("取消") { onRespond(nil, nil, true) }
+                    Button(L10n.t("取消", "Cancel", lang)) { onRespond(nil, nil, true) }
                         .controlSize(.small)
                 }
             }
@@ -666,21 +913,41 @@ private struct ExtensionUIDialogCard: View {
 
 private struct QuickActionSuggestionsBar: View {
     @ObservedObject var companion: ReadingCompanion
+    @ObservedObject var sitePacks: SitePackManager
     let activeTab: TrackedTabInfo?
     let usedActionIDs: Set<String>
     let onSelect: (ChatQuickAction) -> Void
+    @AppStorage(AppLanguage.defaultsKey) private var appLanguageRaw = AppLanguage.zhHans.rawValue
+    private var lang: ResolvedAppLanguage { AppLanguage.from(raw: appLanguageRaw).resolved() }
 
     private var actions: [ChatQuickAction] {
+        let packActions: [ChatQuickAction]
+        if let tab = activeTab,
+           let pack = sitePacks.matchedPack(
+            for: tab.url,
+            title: tab.title,
+            pageKind: companion.snapshot["kind"] as? String ?? "web",
+            hasVideo: companion.hasVideo
+           ) {
+            packActions = pack.quickActions.map { $0.toChatQuickAction(packID: pack.id, language: lang) }
+        } else {
+            packActions = []
+        }
+
         let base: [ChatQuickAction]
         if !companion.aiSuggestedActions.isEmpty {
-            base = companion.aiSuggestedActions
+            let a2uiChips = packActions.filter { $0.a2uiSurfaceJSON != nil }
+            base = a2uiChips + companion.aiSuggestedActions
+        } else if !packActions.isEmpty {
+            base = packActions
         } else if let tab = activeTab {
             base = PageIntentSuggestions.localSuggestions(
                 url: tab.url,
                 title: tab.title,
                 pageKind: companion.snapshot["kind"] as? String ?? "web",
                 hasVideo: companion.hasVideo,
-                isLiveUpdating: companion.isLiveUpdatingPage
+                isLiveUpdating: companion.isLiveUpdatingPage,
+                language: lang
             )
         } else {
             base = []
@@ -697,7 +964,8 @@ private struct QuickActionSuggestionsBar: View {
                             onSelect(action)
                         } label: {
                             HStack(spacing: 4) {
-                                Image(systemName: action.icon)
+                                let chipIcon = (action.id == "local-video-timeline-summary" && companion.preloadedTimelineSummary != nil) ? "bolt.fill" : action.icon
+                                Image(systemName: chipIcon)
                                     .safapiFont(.small)
                                     .foregroundStyle(action.source == .ai ? SafaPiTheme.accent : .secondary)
                                 Text(action.label)
@@ -715,7 +983,7 @@ private struct QuickActionSuggestionsBar: View {
                             )
                         }
                         .buttonStyle(.plain)
-                        .help(action.requiresClarification ? "先读取内容并向你确认意图，再动笔" : action.prompt)
+                        .help(action.requiresClarification ? L10n.t("先读取内容并向你确认意图，再动笔", "Reads content and clarifies your intent before writing", lang) : action.prompt)
                     }
                 }
                 .padding(.vertical, 1)

@@ -11,7 +11,8 @@ struct DockingStateMachineTests {
         isSafariHidden: Bool = false,
         hasWindow: Bool = true,
         isMinimized: Bool = false,
-        mode: DockPlacementMode = .shrunkSafariSideBySide
+        mode: DockPlacementMode = .shrunkSafariSideBySide,
+        allowStandaloneWithoutSafariWindow: Bool = true
     ) -> DockingStateInput {
         DockingStateInput(
             isPanelEnabled: isPanelEnabled,
@@ -22,7 +23,8 @@ struct DockingStateMachineTests {
             isSafariHidden: isSafariHidden,
             hasTrackedSafariWindow: hasWindow,
             isTrackedWindowMinimized: isMinimized,
-            placementMode: mode
+            placementMode: mode,
+            allowStandaloneWithoutSafariWindow: allowStandaloneWithoutSafariWindow
         )
     }
 
@@ -79,5 +81,69 @@ struct DockingStateMachineTests {
         let withoutAuto = DockingStateMachine.evaluate(makeInput(isPanelEnabled: false, autoAttach: false, frontmost: .safari))
         #expect(withoutAuto.isVisible == false)
         #expect(withoutAuto.orderAction == .orderOut)
+    }
+
+    @Test func closingLastSafariWindowHidesDockedPanelEvenWhenSafariPiIsFrontmost() {
+        let closed = DockingStateMachine.evaluate(
+            makeInput(
+                isPanelEnabled: true,
+                frontmost: .safariPi,
+                isSafariRunning: true,
+                hasWindow: false,
+                allowStandaloneWithoutSafariWindow: false
+            )
+        )
+        #expect(closed == PanelPresentation(isVisible: false, windowLevel: .normal, orderAction: .orderOut))
+    }
+
+    @Test func quittingSafariHidesDockedPanelEvenWhenSafariPiBecomesFrontmost() {
+        let quit = DockingStateMachine.evaluate(
+            makeInput(
+                isPanelEnabled: true,
+                frontmost: .safariPi,
+                isSafariRunning: false,
+                hasWindow: false,
+                allowStandaloneWithoutSafariWindow: false
+            )
+        )
+        #expect(quit == PanelPresentation(isVisible: false, windowLevel: .normal, orderAction: .orderOut))
+    }
+
+    @Test func reopeningSafariWindowShowsDockedPanelAgain() {
+        let hiddenAfterClose = DockingStateMachine.evaluate(
+            makeInput(
+                isPanelEnabled: true,
+                frontmost: .other,
+                isSafariRunning: true,
+                hasWindow: false,
+                allowStandaloneWithoutSafariWindow: false
+            )
+        )
+        #expect(!hiddenAfterClose.isVisible)
+
+        let reopened = DockingStateMachine.evaluate(
+            makeInput(
+                isPanelEnabled: true,
+                frontmost: .safari,
+                isSafariRunning: true,
+                hasWindow: true,
+                allowStandaloneWithoutSafariWindow: false
+            )
+        )
+        #expect(reopened == PanelPresentation(isVisible: true, windowLevel: .normal, orderAction: .orderAboveSafari))
+    }
+
+    @Test func pinnedPanelStaysVisibleWhenSafariCloses() {
+        let pinned = DockingStateMachine.evaluate(
+            makeInput(
+                isPanelEnabled: true,
+                isPinned: true,
+                frontmost: .safariPi,
+                isSafariRunning: false,
+                hasWindow: false,
+                allowStandaloneWithoutSafariWindow: false
+            )
+        )
+        #expect(pinned == PanelPresentation(isVisible: true, windowLevel: .floating, orderAction: .makeKeyAndFront))
     }
 }

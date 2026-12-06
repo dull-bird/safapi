@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "tech-docs",
+  "version": "1.0.0",
+  "name": {
+    "zh": "技术文档速查",
+    "en": "Technical Docs Guide"
+  },
+  "description": {
+    "zh": "聚焦官方文档的核心用法、关键参数默认值与版本/平台避坑约束。",
+    "en": "Extracts practical API defaults, key caveats, and version/platform constraints from docs."
+  },
+  "author": "SafaPi",
+  "priority": 50,
+  "category": "docs",
+  "match": {
+    "hosts": ["developer.apple.com", "developer.mozilla.org", "docs.python.org", "doc.rust-lang.org", "pkg.go.dev", "react.dev", "swift.org", "ai.google.dev", "readthedocs.io", "readthedocs.org"],
+    "hostPrefixes": ["docs.", "doc.", "developer.", "devdocs.", "api."],
+    "excludePathPatterns": ["^/search(?:/|$)"]
+  },
+  "proactive": {
+    "introGuidance": {
+      "zh": "直接挑这页文档最实用的工程重点：这个能力到底干嘛用、最关键的默认值/必填参数是什么、以及最容易踩坑的约束在哪，不要复述目录。",
+      "en": "Call out what this API/feature practically accomplishes, critical defaults/parameters, and top gotchas without echoing the table of contents."
+    },
+    "highlightGuidance": {
+      "zh": "优先标出默认行为、必填参数与平台/并发/安全警告句（警告用 caution）。",
+      "en": "Highlight crucial defaults, mandatory parameters, and caution warnings."
+    }
+  },
+  "extract": {
+    "excludeSelectors": ["nav", ".sidebar", "footer", ".breadcrumbs"],
+    "fields": {
+      "pageHeading": "main h1, article h1"
+    }
+  },
+  "quickActions": [
+    {
+      "id": "gotchas",
+      "label": { "zh": "核心参数与避坑", "en": "Params & Gotchas" },
+      "icon": "exclamationmark.triangle",
+      "prompt": {
+        "zh": "结合当前文档页面，梳理最核心的配置项、默认值、以及写代码时最容易踩的 2 到 3 个坑。",
+        "en": "List the essential parameters, default behaviors, and top 2 to 3 real-world caveats on this documentation page."
+      }
+    },
+    {
+      "id": "minimal-example",
+      "label": { "zh": "给最小用法直觉", "en": "Minimal Mental Model" },
+      "icon": "wrench.and.screwdriver",
+      "prompt": {
+        "zh": "去掉套话，用最精简的伪代码或调用流说明正确集成方式与前后依赖顺序。",
+        "en": "Show the minimal call flow and lifecycle ordering needed to use this API correctly."
+      }
+    }
+  ]
+}

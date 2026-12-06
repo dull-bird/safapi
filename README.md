@@ -1,51 +1,95 @@
-# SafaPi
+<p align="center">
+  <img src="website/icon-256.png" width="96" height="96" alt="SafaPi">
+</p>
 
-**An AI companion sidebar that docks directly to Safari on macOS — one clean native frontend, connected to the coding/agent CLI you already use.**
+<h1 align="center">SafaPi</h1>
 
-[Homepage](https://dull-bird.github.io/safapi/) · [English](README.md) · [简体中文](README.zh-CN.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
+<p align="center">
+  <strong>Keep Safari's native speed. Give it a real AI platform.</strong><br>
+  A plugin-free macOS SwiftUI workspace docked beside Safari — powered by pure Agent CLI translation, native Google A2UI v1.0 cards, Declarative JSON Site Packs, and the local coding CLIs you already use.
+</p>
+
+<p align="center">
+  <a href="https://github.com/dull-bird/safapi/releases/download/v0.9.0/SafaPi-0.9.0-universal.dmg"><strong>Download macOS DMG (v0.9.0)</strong></a> ·
+  <a href="https://dull-bird.github.io/safapi/">Homepage</a> ·
+  <a href="README.zh-CN.md">简体中文</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="SECURITY.md">Security</a>
+</p>
+
+<p align="center">
+  <img src="website/media/shot-immersive-translate.jpg" width="840" alt="SafaPi v0.9.0 Immersive Translate running natively beside Safari">
+</p>
 
 ---
 
 ## Why SafaPi
 
-- **Plugin-free by default**: Communicates with Safari over native Apple Events and Accessibility APIs. No `.appex` extension required, no Safari container popups, no App Group entitlement needed for default builds.
-- **Multi-backend architecture with managed isolation**: One unified macOS sidebar works across **AGY (Antigravity)**, **Pi**, **Claude Code**, **Codex**, and **Kimi CLI** — switch backends and models directly from the top bar. For each backend, choose between:
-  - **System CLI / Managed Isolated Install / Custom Path**: Reuse your existing terminal CLI, or one-click install an isolated copy via `npm --prefix` into `~/Library/Application Support/SafariPi/runtimes/<backend>/` (requires Node.js 20+ on `PATH`; never runs `npm -g`).
-  - **Shared Read-Only vs. Fully Isolated Config Profile**: Reuse existing terminal logins read-only without modifying global configs, or isolate backend credentials & caches completely into `~/Library/Application Support/SafariPi/profiles/<backend>/`.
-- **Native reading & page tools**:
-  - Automatic tab & Safari native Tab Group scoping (each group / standalone conversation keeps an isolated session).
-  - Non-intrusive webpage selection pill (`π 加入 SafaPi`) using document coordinates and native 120Hz scrolling.
-  - Local read-only page highlights (`画重点`) via CSS Custom Highlight API + isolated Shadow DOM tooltips.
-  - Verifiable paragraph citations (`safari_inspect_tab` + `safari_locate`), local-only video AI danmaku, and draft-only field filling (never auto-submits).
-- **Local markdown & math rendering**: Bundled offline `marked` + `KaTeX` + 20 WOFF2 fonts with SHA-256 asset verification, cross-message text selection, right-edge turn navigation rail, and Copy / Quote / Collapse on both user and assistant messages.
+1. **Keep Safari's Native Foundation**: Safari delivers unmatched battery life on Apple Silicon, minimal RAM overhead, hardware-backed Apple Keychain & Passkeys, Private Relay, and seamless iCloud Tabs. You shouldn't have to abandon it for a multi-gigabyte Chromium/Electron browser just to get AI workflows.
+2. **Fill Apple's Safari AI Gap Today**: Apple's built-in Safari AI experience has barely moved. SafaPi brings multi-turn reading intelligence, instant unfocused selection sync, verifiable paragraph citations, bilingual immersive translation, and safe form drafting directly alongside your tabs.
+3. **100% Plugin-Free Native Architecture**: Zero `.appex` Safari web extension bundles, zero App Group containers, and zero browser extension store bottlenecks. Driven directly by SwiftUI, macOS Accessibility, Apple Events, and strict fail-closed MCP contracts.
 
-## Supported Agent Backends
+---
+
+## Screenshots
+
+<p align="center">
+  <img src="website/media/shot-selection-a2ui.jpg" width="49%" alt="Instant unfocused selection sync and native Google A2UI quiz card">
+  <img src="website/media/shot-site-packs.jpg" width="49%" alt="Declarative JSON Site Packs (8/8 active) and native Settings">
+</p>
+
+---
+
+## Highlights in v0.9.0
+
+- **Pure Agent CLI Immersive Translate**: Viewport-first parallel translation directly inside Safari (`safari_translate_page`) powered exclusively by your local Agent CLI with a warm 3-worker ACP session pool — zero external DeepL or Google Translate API keys. Defaults to matching your active chat model (`Follow Chat Model`), with one-click `Auto (Fastest/Cheapest)` or explicit model overrides.
+- **Unfocused Selection Sync & Isolated History**: Highlight passages inside Safari without moving focus and watch them stage immediately. Reopening a history conversation or closed tab restores the exact URL automatically and isolates context strictly per tab / Safari native Tab Group.
+- **Native Performance & Inline Thinking State**: Optimistic non-blocking SwiftUI interactions eliminate UI click lag. An inline **"Thinking…"** indicator sits directly beneath your message inside the transcript and vanishes the instant reply text streams.
+- **Declarative JSON Site Packs + Google A2UI v1.0**: 8 schema-validated bundled packs (`GitHub`, `arXiv / PDF`, `LeetCode`, `YouTube`, `Bilibili`, `Docs`, `Forums`, `Longform News`) plus user custom packs under `~/Library/Application Support/SafariPi/SitePacks/`. Agents render native SwiftUI Study Cards, Quizzes, and Coaches — zero arbitrary JS.
+- **Full-Stack Bilingual Localization (`English` / `简体中文` / `System Default`)**: Live-switchable across macOS menus, docked sidebar, Settings, A2UI surfaces, webpage highlights/danmaku overlays, and explicit response-language backend directives.
+- **Local Markdown & KaTeX**: Bundled offline `marked` + `KaTeX` + 20 WOFF2 fonts verified by SHA-256, cross-turn text selection, right-edge turn navigation rail, and symmetric Copy / Quote / Collapse actions.
+
+---
+
+## Supported Local Agent CLIs
+
+Bring the subscriptions or API credentials you already run in terminal. Configure each backend independently with **System CLI**, **SafaPi Managed Isolated Install** (`npm --prefix` under `~/Library/Application Support/SafariPi/runtimes/<backend>/`), or **Custom Path**, alongside **Shared Read-Only** vs **Fully Isolated Config Profiles**.
 
 | Backend | Protocol | CLI Executables Detected | Default Behavior |
 | --- | --- | --- | --- |
-| **AGY (Antigravity)** *(default)* | ACP + Private Safari MCP | `agy` | Defaults to `antigravity/gemini-4-neon` (`high`) |
+| **Antigravity (AGY)** *(default)* | ACP + 0600 Unix MCP | `agy` (`acp --stdio`) | Defaults to `antigravity/gemini-4-neon` (`high`) |
 | **Pi** | Isolated Pi RPC Runtime | `pi` | Uses your configured Pi default model |
-| **Claude Code** | ACP + Private Safari MCP | `claude-code-acp`, `claude-agent-acp` | Uses backend default |
-| **Codex** | ACP + Private Safari MCP | `codex-acp` | Uses backend default |
-| **Kimi CLI** | ACP + Private Safari MCP | `kimi` | Uses backend default |
+| **Claude Code** | ACP + 0600 Unix MCP | `claude-code-acp`, `claude-agent-acp` | Uses backend default |
+| **Codex** | ACP + 0600 Unix MCP | `codex-acp` | Uses backend default |
+| **Kimi CLI** | ACP + 0600 Unix MCP | `kimi` (`acp`) | Uses backend default |
 
-## What SafaPi Doesn't Do
+---
 
-- **Never** passes `--dangerously-skip-permissions` to ACP subprocesses. Tool execution passes through a strict JSON-RPC `session/request_permission` gate allowing only SafaPi's scoped `safapi` MCP tools (`mcp_safapi_*` / `mcp__safapi__*`).
-- **Never** gives the model shell access, arbitrary filesystem writes, or arbitrary JavaScript injection outside bounded, audited page operations.
-- **Never** auto-submits forms, clicks Send on emails, initiates payments, or auto-closes personal browser tabs.
+## Fail-Closed Security Boundaries
+
+- **Never** passes `--dangerously-skip-permissions` to ACP subprocesses. Tool execution passes through a strict JSON-RPC `session/request_permission` whitelist allowing only SafaPi's scoped `mcp_safapi_*` / `mcp__safapi__*` tools.
+- **Never** gives models shell access, arbitrary filesystem writes, or arbitrary JavaScript injection outside bounded DOM inspect/highlight/translate/draft operations.
+- **Never** auto-submits forms, clicks Send on email/chat, initiates payments, writes to password/OTP/card inputs, or closes personal browser tabs.
 - **Never** mutates your global `~/.pi/agent/settings.json` or `~/.pi/agent/auth.json`.
-- **Never** loads untrusted global or workspace extensions inside the Safari session.
+- **Never** bundles API keys, personal tokens, accounts, or telemetry in public releases.
 
-## Requirements
+---
 
-- macOS 14.0+ (Apple Silicon / Universal build)
-- Xcode / Swift 6 toolchain (`swift build`, `swift test`)
-- Node.js 20+ (22 LTS recommended)
-- At least one supported AI backend CLI installed on your `PATH` (e.g. `agy`, `pi`, `claude-code-acp`, `codex-acp`, or `kimi`)
-- Optional public web search tools (`web_search` / `web_read`): set `EXA_API_KEY` and/or `BRAVE_API_KEY` (or `SAFAPI_SEARCH_HELPER`)
+## Quick Start (Universal DMG or Source)
 
-## Quick Start
+### Option 1: Install Universal DMG (macOS 14+, Apple Silicon & Intel)
+
+1. Download [**SafaPi-0.9.0-universal.dmg**](https://github.com/dull-bird/safapi/releases/download/v0.9.0/SafaPi-0.9.0-universal.dmg) from [Releases](https://github.com/dull-bird/safapi/releases/tag/v0.9.0).
+2. Drag `SafaPi.app` into `/Applications`.
+3. Public open-source builds are strictly **ad-hoc signed** (`Signature=adhoc`) without Apple notarization — clear the macOS quarantine attribute once in Terminal before first launch:
+
+```bash
+xattr -cr /Applications/SafaPi.app
+```
+
+### Option 2: Build from Source
+
+Requires macOS 14.0+, Xcode / Swift 6 toolchain, and Node.js 20+ (22 LTS recommended):
 
 ```bash
 git clone https://github.com/dull-bird/safapi.git
@@ -58,30 +102,34 @@ cd safapi
 python3 scripts/install-app.py
 ```
 
-When prompted by macOS on first use:
-1. Grant **Automation (Safari)** permission so SafaPi can read active tabs and run bounded page inspection.
-2. Enable **Safari → Settings → Developer → Allow JavaScript from Apple Events** (needed for page content reading, highlights, and selection assist).
-3. Grant **Accessibility** permission if you want window docking, resizing, and automatic Safari native Tab Group detection (`⌥⇧P` toggles the sidebar).
-4. Local builds automatically pick any valid `Developer ID Application` or `Apple Development` certificate from your Keychain so macOS preserves Accessibility permission across updates (falling back to `-` ad-hoc if none is installed).
+### First-Launch macOS Permissions
 
-## Development & Tests
+1. **Automation → Safari**: Allows active tab metadata & bounded snapshot inspection.
+2. **Safari → Settings → Developer → Allow JavaScript from Apple Events**: Enables page reading, viewport translation, CSS highlights, and selection pills.
+3. **Accessibility**: Enables native side-by-side window docking, resizing, and automatic Safari native Tab Group detection (`⌥⇧P` toggles the sidebar).
+
+Optional direct web search tools (`web_search` / `web_read`): configure `EXA_API_KEY` and/or `BRAVE_API_KEY` (or custom `SAFAPI_SEARCH_HELPER`).
+
+---
+
+## Development & Verification
 
 ```bash
-# Swift unit & WebKit integration tests
+# Swift core & AppKit/WebKit tests
 swift test
 
-# JS page / markdown / ACP / prompt tests
+# Browser JS page, translation, ACP & prompt tests
 npm ci --ignore-scripts && npm test
 
-# Python packaging, UI copy, and asset integrity checks
+# Website script syntax & renderer/packaging hygiene checks
+node --check website/app.js
 python3 scripts/check-renderer-assets.py
 python3 -m unittest discover -s Tests/Packaging -p 'test_*.py'
 
-# Build & run headless self-tests on the app bundle
-./scripts/build-app.sh
+# Build ad-hoc public universal DMG and verify payload
+SIGN_IDENTITY=- ./scripts/package-dmg.sh
+python3 scripts/check-dmg.py dist/SafaPi-0.9.0-universal.dmg
 dist/SafaPi.app/Contents/MacOS/SafaPi --self-test
-dist/SafaPi.app/Contents/MacOS/SafaPi --titlebar-self-test
-dist/SafaPi.app/Contents/MacOS/SafaPi --gui-self-test
 ```
 
 ## License

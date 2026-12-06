@@ -71,50 +71,73 @@ public enum SafariContextAttachment: Identifiable, Equatable, Sendable {
     }
 
     public var summary: ChatAttachmentSummary {
+        summary(for: .zh)
+    }
+
+    public func summary(for language: ResolvedAppLanguage) -> ChatAttachmentSummary {
         switch self {
         case .tabMetadata(let tab):
             return ChatAttachmentSummary(
                 id: id,
-                label: "链接：\(Self.shortLabel(tab.title))",
+                label: language == .en ? "Link: \(Self.shortLabel(tab.title, language: .en))" : "链接：\(Self.shortLabel(tab.title, language: .zh))",
                 detail: tab.url,
                 kind: .tabLink
             )
         case .pageContent(let page):
-            let selNote = page.selectionText.isEmpty ? "" : "含选中文本，"
+            let selNote: String
+            if language == .en {
+                selNote = page.selectionText.isEmpty ? "" : "with selection, "
+                return ChatAttachmentSummary(
+                    id: id,
+                    label: "Page: \(Self.shortLabel(page.title, language: .en))",
+                    detail: "\(selNote)\(page.excerptText.count) chars",
+                    kind: .pageBody
+                )
+            }
+            selNote = page.selectionText.isEmpty ? "" : "含选中文本，"
             return ChatAttachmentSummary(
                 id: id,
-                label: "正文：\(Self.shortLabel(page.title))",
+                label: "正文：\(Self.shortLabel(page.title, language: .zh))",
                 detail: "\(selNote)\(page.excerptText.count) 字符",
                 kind: .pageBody
             )
         case .workspaceTabs(let tabs):
             return ChatAttachmentSummary(
                 id: id,
-                label: "全部标签（\(tabs.count)）",
+                label: language == .en ? "All Tabs (\(tabs.count))" : "全部标签（\(tabs.count)）",
                 detail: tabs.first(where: { $0.isActive })?.title ?? "",
                 kind: .workspaceTabs
             )
         case .chatQuote(let role, let text):
             return ChatAttachmentSummary(
                 id: id,
-                label: "引用(\(role))：\(Self.shortLabel(text))",
-                detail: "\(text.count) 字符",
+                label: language == .en ? "Quote (\(role)): \(Self.shortLabel(text, language: .en))" : "引用(\(role))：\(Self.shortLabel(text, language: .zh))",
+                detail: language == .en ? "\(text.count) chars" : "\(text.count) 字符",
                 kind: .tabLink
             )
         case .webSelection(let title, _, let text):
-            let source = title.isEmpty ? "网页选区" : Self.shortLabel(title)
+            if language == .en {
+                let source = title.isEmpty ? "Web selection" : Self.shortLabel(title, language: .en)
+                return ChatAttachmentSummary(
+                    id: id,
+                    label: "Selection: \(Self.shortLabel(text, language: .en))",
+                    detail: "\(source), \(text.count) chars",
+                    kind: .pageBody
+                )
+            }
+            let source = title.isEmpty ? "网页选区" : Self.shortLabel(title, language: .zh)
             return ChatAttachmentSummary(
                 id: id,
-                label: "选区：\(Self.shortLabel(text))",
+                label: "选区：\(Self.shortLabel(text, language: .zh))",
                 detail: "\(source)，\(text.count) 字符",
                 kind: .pageBody
             )
         }
     }
 
-    private static func shortLabel(_ title: String) -> String {
+    private static func shortLabel(_ title: String, language: ResolvedAppLanguage = .zh) -> String {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "(无标题)" }
+        guard !trimmed.isEmpty else { return language == .en ? "(Untitled)" : "(无标题)" }
         if trimmed.count <= 26 { return trimmed }
         return "\(trimmed.prefix(25))…"
     }

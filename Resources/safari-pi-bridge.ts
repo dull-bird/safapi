@@ -1,5 +1,7 @@
 import { Type } from "typebox";
 import { installLearning } from "./safari-learning.mjs";
+import { installVideoChapters } from "./safari-video-chapters.mjs";
+import { installTranslation } from "./safari-translate.mjs";
 import { installOriginalSearch } from "./safari-original-search.mjs";
 import { installAnalysis } from "./safari-analysis.mjs";
 import { searchRoute, searchSummary, publicURL, publicWeb } from "./safari-public-search.mjs";
@@ -31,6 +33,8 @@ export { publicURL };
 
 export default function (pi: ExtensionAPI) {
   installLearning(pi,requestHost);
+  installVideoChapters(pi,requestHost);
+  installTranslation(pi,requestHost);
   installOriginalSearch(pi,publicWeb);
   installAnalysis(pi,requestHost,Type.Object({question:Type.String({minLength:1,maxLength:6000}),evidence:Type.String({maxLength:18000}),documentId:Type.Optional(Type.String({minLength:1,maxLength:64}))}));
   const definitions = [
@@ -50,6 +54,8 @@ export default function (pi: ExtensionAPI) {
     {name:'safari_history', operation:'history', description:'Search observed browsing this SafaPi session, or Safari on-disk history only when scope=safari. Read only, bounded; OS privacy permissions may deny disk history.', schema:Type.Object({query:Type.Optional(Type.String({maxLength:300})), scope:Type.Optional(Type.Union([Type.Literal('session'),Type.Literal('safari')]))}), read:true},
     {name:'safari_topic', operation:'topic', description:'List active Safari native Tab Group (when detected) and SafaPi linked conversation groups, or rename current automatic group.', schema:Type.Object({action:Type.Union([Type.Literal('list'),Type.Literal('rename')]),name:Type.Optional(Type.String({minLength:1,maxLength:80}))}),read:true},
     {name:'safari_pin_tab', operation:'pin_tab', description:'Pin/unpin a specified tab using Safari accessibility menus; requires Accessibility permission and verified menu state.', schema:Type.Object({tabId, pinned:Type.Boolean()}), read:false},
+    {name:'safari_a2ui', operation:'a2ui', description:'Render or update a declarative native SwiftUI A2UI v1.0 card in SafaPi sidebar (strict component catalog: Column, Row, Card, Tabs, List, Divider, Text, Badge, Button, TextField, CheckBox, ChoicePicker, Slider; zero HTML/JS). Pass either messages ([{createSurface}, {updateComponents}, {updateDataModel}, {deleteSurface}]) or shorthand {action:"render"|"update_data"|"delete", surfaceId, title, subtitle, root, components, dataModel, path}.', schema:Type.Object({action:Type.Optional(Type.Union([Type.Literal('render'),Type.Literal('update_data'),Type.Literal('delete')])), surfaceId:Type.Optional(Type.String({minLength:1,maxLength:64})), title:Type.Optional(Type.String({minLength:1,maxLength:120})), subtitle:Type.Optional(Type.String({minLength:1,maxLength:240})), root:Type.Optional(Type.String({minLength:1,maxLength:64})), components:Type.Optional(Type.Array(Type.Object({}, {additionalProperties:true}), {minItems:1,maxItems:48})), dataModel:Type.Optional(Type.Object({}, {additionalProperties:true})), path:Type.Optional(Type.String({minLength:1,maxLength:256})), messages:Type.Optional(Type.Array(Type.Object({}, {additionalProperties:true}), {minItems:1,maxItems:12}))}, {additionalProperties:false}), read:false},
+    {name:'safari_translate_page', operation:'translate_page', description:'Run plugin-free Immersive Translation on the active Safari webpage in bilingual, replace, or off mode.', schema:Type.Object({action:Type.Union([Type.Literal('bilingual'),Type.Literal('replace'),Type.Literal('off')]), targetLanguage:Type.Optional(Type.Union([Type.Literal('auto'),Type.Literal('zh-Hans'),Type.Literal('en'),Type.Literal('ja')]))}, {additionalProperties:false}), read:false},
   ];
   for (const d of definitions) pi.registerTool({
     name:d.name, label:d.name.replaceAll('_',' '), description:d.description, parameters:d.schema,
@@ -78,7 +84,7 @@ export default function (pi: ExtensionAPI) {
       restoredFile=path;
     }
     if(id!=='standalone' && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))throw new Error('Invalid conversation scope');
-    if(scopes.active!==id||restoredFile){scopes.epoch++;for(const key of ['safapi.learning.v1','safapi.analysis.v1','safapi.originalSearch.v1'])(globalThis as any)[Symbol.for(key)]?.job?.controller.abort();}
+    if(scopes.active!==id||restoredFile){scopes.epoch++;for(const key of ['safapi.learning.v1','safapi.chapters.v1','safapi.analysis.v1','safapi.originalSearch.v1'])(globalThis as any)[Symbol.for(key)]?.job?.controller.abort();const txJobs=(globalThis as any)[Symbol.for('safapi.translate.v1')]?.jobs;if(txJobs)for(const job of txJobs.values())job.controller.abort();}
     await ctx.waitForIdle();
     if(scopes.active===id&&!restoredFile){scopeAck(ctx,id);return;}
     if(!scopes.active){scopes.active=id;scopeAck(ctx,id);return;}

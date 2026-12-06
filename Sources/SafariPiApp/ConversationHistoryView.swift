@@ -12,13 +12,26 @@ struct ConversationHistoryView: View {
     @State private var filter: ConversationHistoryScopeFilter = .all
     @State private var query = ""
     @State private var pendingDeleteID: String?
+    @AppStorage(AppLanguage.defaultsKey) private var appLanguageRaw = AppLanguage.zhHans.rawValue
+    private var lang: ResolvedAppLanguage { AppLanguage.from(raw: appLanguageRaw).resolved() }
 
-    private static let relativeDateFormatter: RelativeDateTimeFormatter = {
+    private static let zhDateFormatter: RelativeDateTimeFormatter = {
         let formatter = RelativeDateTimeFormatter()
         formatter.locale = Locale(identifier: "zh_CN")
         formatter.unitsStyle = .short
         return formatter
     }()
+
+    private static let enDateFormatter: RelativeDateTimeFormatter = {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.locale = Locale(identifier: "en_US")
+        formatter.unitsStyle = .short
+        return formatter
+    }()
+
+    private func formatRelativeDate(_ date: Date) -> String {
+        (lang == .en ? Self.enDateFormatter : Self.zhDateFormatter).localizedString(for: date, relativeTo: Date())
+    }
 
     private var currentURL: String? { tabs.registry.activeTab?.url }
     private var currentIdentity: WebConversationIdentity? { currentURL.flatMap { WebConversationIdentity.identify($0) } }
@@ -41,15 +54,15 @@ struct ConversationHistoryView: View {
     }
 
     private var currentContextLabel: String {
-        workspace.activeNativeTabGroup != nil ? "本标签页组" : "当前网页"
+        workspace.activeNativeTabGroup != nil ? L10n.t("本标签页组", "This Group", lang) : L10n.t("当前网页", "This Page", lang)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("历史会话")
+                Text(L10n.t("历史会话", "History", lang))
                     .safapiFont(.body, weight: .semibold)
-                Text("\(allCount) 条")
+                Text(L10n.t("\(allCount) 条", "\(allCount)", lang))
                     .safapiFont(.small)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -61,13 +74,13 @@ struct ConversationHistoryView: View {
                     }
                     onClose()
                 } label: {
-                    Label("新对话", systemImage: "square.and.pencil")
+                    Label(L10n.t("新对话", "New", lang), systemImage: "square.and.pencil")
                 }
                 .controlSize(.small)
             }
 
             if backend.archiveIsEphemeral {
-                Text("当前为临时会话模式，仅本次运行有效，关闭后不写入本机历史。")
+                Text(L10n.t("当前为临时会话模式，仅本次运行有效，关闭后不写入本机历史。", "Ephemeral session active; chats are not saved to local history.", lang))
                     .safapiFont(.small)
                     .foregroundStyle(.orange)
             }
@@ -75,7 +88,7 @@ struct ConversationHistoryView: View {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
-                TextField("搜索标题、内容或网站", text: $query)
+                TextField(L10n.t("搜索标题、内容或网站", "Search title, text, or site", lang), text: $query)
                     .textFieldStyle(.plain)
                     .safapiFont()
                 if !query.isEmpty {
@@ -92,12 +105,12 @@ struct ConversationHistoryView: View {
             .padding(.vertical, 5)
             .background(Color.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 6))
 
-            Picker("范围", selection: $filter) {
+            Picker(L10n.t("范围", "Scope", lang), selection: $filter) {
                 Text(currentContextLabel).tag(ConversationHistoryScopeFilter.currentContext)
                 if currentIdentity != nil {
-                    Text("同网站").tag(ConversationHistoryScopeFilter.sameSite)
+                    Text(L10n.t("同网站", "Same Site", lang)).tag(ConversationHistoryScopeFilter.sameSite)
                 }
-                Text("全部").tag(ConversationHistoryScopeFilter.all)
+                Text(L10n.t("全部", "All", lang)).tag(ConversationHistoryScopeFilter.all)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -143,17 +156,17 @@ struct ConversationHistoryView: View {
 
     private var emptyStateMessage: String {
         if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return "没有找到匹配的历史会话"
+            return L10n.t("没有找到匹配的历史会话", "No matching conversations", lang)
         }
         switch filter {
         case .currentContext:
             return workspace.activeNativeTabGroup != nil
-                ? "这个标签页组暂时还没有已保存的历史会话"
-                : "当前网页暂时还没有已保存的历史会话，可切到“同网站”或“全部”查看"
+                ? L10n.t("这个标签页组暂时还没有已保存的历史会话", "No archived conversations for this Tab Group yet", lang)
+                : L10n.t("当前网页暂时还没有已保存的历史会话，可切到“同网站”或“全部”查看", "No saved history for this page yet; check Same Site or All", lang)
         case .sameSite:
-            return "当前网站暂时还没有其他历史会话"
+            return L10n.t("当前网站暂时还没有其他历史会话", "No archived conversations on this site", lang)
         case .all:
-            return "暂无历史会话，提问后会自动保存到本机"
+            return L10n.t("暂无历史会话，提问后会自动保存到本机", "No saved history yet", lang)
         }
     }
 
@@ -165,18 +178,20 @@ struct ConversationHistoryView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .top, spacing: 6) {
                 Button {
-                    workspace.selectHistoricalConversation(record.id, registry: tabs.registry)
+                    Task { @MainActor in
+                        await tabs.openOrFocusConversation(record: record)
+                    }
                     onClose()
                 } label: {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
-                            Text(record.title)
+                            Text(localizedTitle(record.title))
                                 .safapiFont(.body, weight: isCurrent ? .semibold : .medium)
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                             if isCurrent {
-                                Text("当前")
+                                Text(L10n.t("当前", "Current", lang))
                                     .safapiFont(.small)
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 1)
@@ -204,10 +219,10 @@ struct ConversationHistoryView: View {
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
-                            Text("\(record.messageCount) 条消息")
+                            Text(L10n.t("\(record.messageCount) 条消息", "\(record.messageCount) msgs", lang))
                                 .safapiFont(.small)
                                 .foregroundStyle(.secondary)
-                            Text(Self.relativeDateFormatter.localizedString(for: record.updatedAt, relativeTo: Date()))
+                            Text(formatRelativeDate(record.updatedAt))
                                 .safapiFont(.small)
                                 .foregroundStyle(.secondary)
                         }
@@ -219,12 +234,12 @@ struct ConversationHistoryView: View {
 
                 if isConfirmingDelete {
                     HStack(spacing: 4) {
-                        Button("确认删除", role: .destructive) {
+                        Button(L10n.t("确认删除", "Delete", lang), role: .destructive) {
                             pendingDeleteID = nil
                             deleteRecord(record)
                         }
                         .controlSize(.mini)
-                        Button("取消") {
+                        Button(L10n.t("取消", "Cancel", lang)) {
                             pendingDeleteID = nil
                         }
                         .controlSize(.mini)
@@ -237,7 +252,7 @@ struct ConversationHistoryView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.borderless)
-                    .help("删除这条历史会话")
+                    .help(L10n.t("删除这条历史会话", "Delete conversation", lang))
                 }
             }
         }
@@ -247,6 +262,17 @@ struct ConversationHistoryView: View {
             RoundedRectangle(cornerRadius: 7)
                 .fill(isCurrent ? SafaPiTheme.accent.opacity(0.08) : Color.secondary.opacity(0.05))
         )
+    }
+
+    private func localizedTitle(_ title: String) -> String {
+        guard lang == .en else { return title }
+        if title == "历史对话" { return "Saved Chat" }
+        if title == "独立对话" { return "Standalone Chat" }
+        if title == "当前网页" { return "Current Page" }
+        if title.hasPrefix("标签页组：") {
+            return "Tab Group: " + title.dropFirst("标签页组：".count)
+        }
+        return title
     }
 
     private func deleteRecord(_ record: ConversationRecord) {

@@ -84,4 +84,19 @@ import SafariPiCore
             showProcessRecords: true, collapsed: [], emptyWarning: nil)
         #expect(diagnostics.entries.first?.attachments == ["正文：3DDFA-V3", "选区：demo.py", "引用(Pi)：说明"])
     }
+
+    @Test func patchUpdatePropagatesLiveActivityTransitions() {
+        var transcript = PiChatTranscript()
+        transcript.appendLocalUserMessage(displayText: "解释这个设计", attachments: [])
+        let cache = TranscriptPresentationCache()
+        func makePayload(activity: String?) -> ChatTranscriptPayload {
+            ChatTranscriptPayload(transcript: transcript, scopeKey: "think/g1", fontSize: 14, fontFamily: .system,
+                                  showProcessRecords: false, collapsed: [], emptyWarning: nil, liveActivity: activity, cache: cache)
+        }
+        let p1 = makePayload(activity: "正在整理页面信息…")
+        let u1 = ChatTranscriptUpdate(makePayload(activity: "正在思考…"), previous: p1)
+        #expect(u1.patch && u1.liveActivity == "正在思考…")
+        let u2 = ChatTranscriptUpdate(makePayload(activity: nil), previous: makePayload(activity: "正在思考…"))
+        #expect(u2.patch && u2.liveActivity == nil)
+    }
 }

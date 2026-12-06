@@ -152,3 +152,54 @@ test('revocation aborts an in-flight caption request and discards its cache',asy
   assert.equal(run({operation:'caption_cancel'}).cancelled,true);await pending;
   assert.equal(aborted,true);assert.equal(run({operation:'caption_status'}).status,'idle');
 });
+test('Bilibili upgrades http subtitle CDN URLs, falls back via view/WBI, and exports full cues cleanly',async()=>{
+  const {w,run}=fixture('https://www.bilibili.com/video/BV1xx411c7mD');
+  const seenUrls=[];
+  w.fetch=async(url)=>{
+    seenUrls.push(url);
+    if(url.includes('web-interface/view'))return response({code:0,data:{aid:101,cid:202}});
+    if(url.includes('web-interface/nav'))return response({code:0,data:{wbi_img:{img_url:'https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png',sub_url:'https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png'}}});
+    if(url.includes('player/wbi/v2')&&url.includes('w_rid='))return response({code:0,data:{subtitle:{subtitles:[{lan:'ai-zh',lan_doc:'中文（自动生成）',subtitle_url:'http://aisubtitle.hdslb.com/bfs/ai_subtitle/demo.json?auth=ok'}]},view_points:[{type:2,from:0,content:'开场白'}]}});
+    if(url.includes('player/wbi/v2'))return response({code:0,data:{subtitle:{subtitles:[]},need_login_subtitle:false}});
+    if(url.startsWith('https://aisubtitle.hdslb.com/'))return response({body:[{from:1,to:4,content:'第一句字幕'},{from:10,to:14,content:'第二句字幕'}]});
+    throw new Error('Unexpected url: '+url);
+  };
+  run({operation:'caption_start'});await settle(w);
+  assert.ok(seenUrls.some(u=>u.includes('w_rid=')));
+  assert.ok(seenUrls.includes('https://aisubtitle.hdslb.com/bfs/ai_subtitle/demo.json?auth=ok'));
+  const beforeExportCount=seenUrls.length;
+  const exported=run({operation:'caption_export'});
+  assert.equal(seenUrls.length,beforeExportCount);
+  assert.equal(exported.ok,true);
+  assert.equal(exported.totalCues,2);
+  assert.equal(exported.trackLabel,'中文（自动生成）');
+  assert.equal(exported.cues[0].text,'第一句字幕');
+  assert.equal(exported.chapters[0].text,'开场白');
+});
+test('YouTube falls back to same-video pot resource entry when baseUrl returns empty body',async()=>{
+  const {w,run}=fixture('https://www.youtube.com/watch?v=vidPot01');
+  w.ytInitialPlayerResponse={videoDetails:{videoId:'vidPot01'},captions:{playerCaptionsTracklistRenderer:{captionTracks:[
+    {languageCode:'zh',baseUrl:'https://www.youtube.com/api/timedtext?v=vidPot01&lang=zh'},
+    {languageCode:'en',name:{simpleText:'English'},baseUrl:'https://www.youtube.com/api/timedtext?v=vidPot01&lang=en'},
+  ]}}};
+  w.performance.getEntriesByType=type=>type==='resource'?[
+    {name:'https://www.youtube.com/api/timedtext?v=otherVid&lang=en&pot=wrong'},
+    {name:'https://www.youtube.com/api/timedtext?v=vidPot01&lang=en&pot=tok123&fmt=json3'},
+  ]:[];
+  const requested=[];
+  w.fetch=async url=>{
+    requested.push(url);
+    if(url.includes('pot=tok123'))return response({events:[{tStartMs:2000,dDurationMs:3000,segs:[{utf8:'GPT stands for Generative Pretrained Transformer.'}]}]});
+    return {ok:true,status:200,headers:{get:()=>null},text:async()=>''};
+  };
+  run({operation:'caption_start'});await settle(w);
+  assert.equal(requested.length,2);
+  assert.ok(requested[1].includes('pot=tok123'));
+  const st=run({operation:'caption_status'});
+  assert.equal(st.status,'ready');
+  assert.equal(st.trackLabel,'English');
+  assert.equal(st.cues[0].text,'GPT stands for Generative Pretrained Transformer.');
+  const exp=run({operation:'caption_export'});
+  assert.equal(exp.ok,true);
+  assert.equal(exp.totalCues,1);
+});

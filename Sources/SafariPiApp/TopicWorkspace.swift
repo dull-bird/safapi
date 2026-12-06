@@ -249,6 +249,35 @@ import SafariPiCore
         update(registry, nativeTabGroup: activeNativeTabGroup, physicalTab: activePhysicalTab)
     }
 
+    /// Binds a restored historical conversation scope cleanly to a newly focused or reopened webpage tab
+    /// so `TopicWorkspace.update` exits historical override and resumes that exact thread on the live page.
+    func bindScopeToLiveTab(_ targetScopeID: String, tab: TrackedTabInfo?, url: String, recordTabGroup: String? = nil) {
+        guard ConversationArchive.isValidScopeKey(targetScopeID) else { return }
+        let ephemeral = isEphemeral()
+        manualSelection = nil
+        isViewingHistoricalOverride = false
+        if let group = activeNativeTabGroup, !group.isEmpty {
+            if recordTabGroup == group {
+                archive.setActiveScope(targetScopeID, forBinding: "tabgroup:" + group, ephemeral: ephemeral)
+                explicitTabScope = nil
+            } else if let tab {
+                let sig = tabSignature(for: tab, nativeTabGroup: group, physicalTab: activePhysicalTab)
+                explicitTabScope = (targetScopeID, sig)
+            }
+        } else {
+            if let identity = WebConversationIdentity.identify(url) {
+                archive.setActiveScope(targetScopeID, forBinding: "page:" + identity.pageKey, ephemeral: ephemeral)
+            }
+            if let tab {
+                model.bindPage(tab: tab, scopeID: targetScopeID)
+                let sig = tabSignature(for: tab, nativeTabGroup: nil, physicalTab: activePhysicalTab)
+                explicitTabScope = (targetScopeID, sig)
+            } else {
+                explicitTabScope = nil
+            }
+        }
+    }
+
     @discardableResult
     func startNewConversation(registry: SafariTabRegistry, physicalTab: SafariPhysicalTabID? = nil) -> String {
         let ephemeral = isEphemeral()

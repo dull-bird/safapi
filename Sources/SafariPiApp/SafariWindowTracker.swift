@@ -33,6 +33,7 @@ final class SafariWindowTracker: ObservableObject {
     @Published private(set) var isSafariRunning: Bool = false
     @Published private(set) var isSafariHidden: Bool = false
     @Published private(set) var frontmostApp: FrontmostApp = .other
+    func applyFixtureFrontmostApp(_ app: FrontmostApp) { frontmostApp = app; onStateChanged?() }
     @Published private(set) var trackedWindow: TrackedSafariWindow?
     @Published private(set) var activeTabGroupName: String?
     @Published var isLockedToCurrentWindow: Bool = false {
@@ -72,6 +73,7 @@ final class SafariWindowTracker: ObservableObject {
     private var currentAXWindow: AXUIElement?
     private var lockedAXWindow: AXUIElement?
     private var axObserver: AXObserver?
+    private var observedDestroyedWindow: AXUIElement?
     private var selectionTargets: [AXUIElement] = []
     private var selectionWindow: AXUIElement?
     private var selectionCheckedAt = Date.distantPast
@@ -80,6 +82,14 @@ final class SafariWindowTracker: ObservableObject {
     private var suppressUntil: Date = .distantPast
     private var suppressedAXWindow: AXUIElement?
     private var lastFullScreenExitAttempt: Date = .distantPast
+    private var lastRaisedWindow: AXUIElement?
+    private var lastRaisedAt: Date = .distantPast
+    private var cachedTabGroupWindow: AXUIElement?
+    private var cachedTabGroupCheckedAt: Date = .distantPast
+    private var cachedTabGroupName: String?
+    private var cachedWindowNumberFrame: CGRect?
+    private var cachedWindowNumberPID: pid_t?
+    private var cachedWindowNumber: Int?
 
     func start() {
         installWorkspaceObservers()
@@ -100,12 +110,31 @@ final class SafariWindowTracker: ObservableObject {
     }
 
     func reattachIfTrusted(forUserInteraction: Bool = false) {
-        syncRunningSafariAndAttach(allowFollow: forUserInteraction)
+        syncRunningSafariAndAttach(allowFollow: forUserInteraction, forceTabGroupRefresh: true)
     }
 
     private func updateCurrentWindow(_ window: AXUIElement?) {
         let old = targetAvailable ? currentAXWindow : nil
-        if old != window { contextGeneration = UUID() }
+        if old != window {
+            contextGeneration = UUID()
+            lastRaisedWindow = nil
+            lastRaisedAt = .distantPast
+        }
+        if observedDestroyedWindow != window {
+            if let prev = observedDestroyedWindow, let observer = axObserver {
+                _ = AXObserverRemoveNotification(observer, prev, kAXUIElementDestroyedNotification as CFString)
+            }
+            observedDestroyedWindow = nil
+            if let next = window, let observer = axObserver {
+                _ = AXObserverAddNotification(
+                    observer,
+                    next,
+                    kAXUIElementDestroyedNotification as CFString,
+                    Unmanaged.passUnretained(self).toOpaque()
+                )
+                observedDestroyedWindow = next
+            }
+        }
         targetAvailable = window != nil
         if let window { currentAXWindow = window }
     }
@@ -140,6 +169,12 @@ final class SafariWindowTracker: ObservableObject {
     /// activating Safari or cycling applications, so the composer keeps its focus.
     @discardableResult
     func raiseTrackedWindowForUserInteraction() -> Bool {
+        if frontmostApp == .safariPi,
+           let current = currentAXWindow,
+           current == lastRaisedWindow,
+           Date().timeIntervalSince(lastRaisedAt) < 2.0 {
+            return true
+        }
         guard isSafariRunning, AXIsProcessTrusted() else { return false }
         // A click on the displayed companion belongs to its existing binding.
         // Only a first, as-yet-unbound interaction may acquire Safari's focus;
@@ -160,7 +195,15 @@ final class SafariWindowTracker: ObservableObject {
                 guard let minimized = Self.readBoolAttribute(target.window, kAXMinimizedAttribute as CFString) else { return false }
                 return !minimized || AXUIElementSetAttributeValue(target.window, kAXMinimizedAttribute as CFString, kCFBooleanFalse) == .success
             }, perform: { AXUIElementPerformAction($0.window, kAXRaiseAction as CFString) == .success })
-        if raised { refreshTrackedWindow() }
+        if raised {
+            lastRaisedWindow = target?.window
+            lastRaisedAt = Date()
+            if trackedWindow == nil {
+                Task { @MainActor [weak self] in
+                    self?.refreshTrackedWindow(notify: true)
+                }
+            }
+        }
         return raised
     }
 
@@ -222,6 +265,50 @@ final class SafariWindowTracker: ObservableObject {
         return !DockingGeometry.shouldApplyFrame(current: verifiedAX, target: axRect, tolerance: 14)
     }
 
+    /// Lightweight one-way AX update during interactive drag-resize to avoid AX readback and CGWindowList stalls.
+    func setSafariFrameLive(_ appKitFrame: CGRect, for target: SafariWindowTarget) {
+        guard isLive(target) else { return }
+        let axWin = target.window
+        let (_, primaryHeight) = Self.currentDisplays()
+        let axRect = DockingGeometry.appKitToAX(appKitFrame, primaryScreenHeight: primaryHeight)
+
+        suppressUntil = Date().addingTimeInterval(0.30)
+        suppressedAXWindow = axWin
+
+        let previousFrame = trackedWindow?.appKitFrame
+        let previousAX = previousFrame.map { DockingGeometry.appKitToAX($0, primaryScreenHeight: primaryHeight) }
+        let originChanged = previousAX.map {
+            abs($0.origin.x - axRect.origin.x) > 1 || abs($0.origin.y - axRect.origin.y) > 1
+        } ?? true
+        let isGrowingWidth = previousAX.map { axRect.width > $0.width + 1 } ?? false
+
+        var origin = axRect.origin
+        var size = axRect.size
+        guard let sizeVal = AXValueCreate(.cgSize, &size) else { return }
+
+        if originChanged, let posVal = AXValueCreate(.cgPoint, &origin) {
+            if isGrowingWidth {
+                _ = AXUIElementSetAttributeValue(axWin, kAXPositionAttribute as CFString, posVal)
+                _ = AXUIElementSetAttributeValue(axWin, kAXSizeAttribute as CFString, sizeVal)
+            } else {
+                _ = AXUIElementSetAttributeValue(axWin, kAXSizeAttribute as CFString, sizeVal)
+                _ = AXUIElementSetAttributeValue(axWin, kAXPositionAttribute as CFString, posVal)
+            }
+        } else {
+            _ = AXUIElementSetAttributeValue(axWin, kAXSizeAttribute as CFString, sizeVal)
+        }
+
+        if let current = trackedWindow {
+            trackedWindow = TrackedSafariWindow(
+                cgWindowNumber: current.cgWindowNumber,
+                title: current.title,
+                appKitFrame: appKitFrame,
+                isMinimized: current.isMinimized,
+                isFullScreen: current.isFullScreen
+            )
+        }
+    }
+
     /// Attempts to exit macOS native full-screen on the tracked Safari window so side-by-side split can apply.
     @discardableResult
     func exitFullScreenIfNeeded() -> Bool {
@@ -243,21 +330,23 @@ final class SafariWindowTracker: ObservableObject {
         app.activate(options: [])
     }
 
-    func refreshTrackedWindow(notify: Bool = true, allowFollow: Bool = false) {
+    func refreshTrackedWindow(notify: Bool = true, allowFollow: Bool = false, excluding: AXUIElement? = nil, forceTabGroupRefresh: Bool = false) {
         guard isSafariRunning else {
             updateCurrentWindow(nil)
             currentAXWindow = nil
             lockedAXWindow = nil
-            trackedWindow = nil
-            activeTabGroupName = nil
+            if trackedWindow != nil { trackedWindow = nil }
+            if activeTabGroupName != nil { activeTabGroupName = nil }
+            cachedTabGroupWindow = nil; cachedTabGroupCheckedAt = .distantPast; cachedTabGroupName = nil
+            cachedWindowNumberFrame = nil; cachedWindowNumberPID = nil; cachedWindowNumber = nil
             if notify { onStateChanged?() }
             return
         }
 
         guard AXIsProcessTrusted() else {
             updateCurrentWindow(nil)
-            trackedWindow = nil
-            activeTabGroupName = nil
+            if trackedWindow != nil { trackedWindow = nil }
+            if activeTabGroupName != nil { activeTabGroupName = nil }
             if notify { onStateChanged?() }
             return
         }
@@ -266,24 +355,34 @@ final class SafariWindowTracker: ObservableObject {
             attachAXObserver(for: pid)
         }
 
-        guard let axWin = resolveTargetAXWindow(allowFollow: allowFollow) else {
+        guard let axWin = resolveTargetAXWindow(allowFollow: allowFollow, excluding: excluding) else {
             updateCurrentWindow(nil)
-            trackedWindow = nil
-            activeTabGroupName = nil
+            if trackedWindow != nil { trackedWindow = nil }
+            if activeTabGroupName != nil { activeTabGroupName = nil }
             if notify { onStateChanged?() }
             return
         }
 
         updateCurrentWindow(axWin)
         observeTabSelection(in: axWin)
-        let detectedTabGroup = Self.readActiveTabGroupName(in: axWin)
+        let now = Date()
+        let detectedTabGroup: String?
+        if !forceTabGroupRefresh && cachedTabGroupWindow == axWin && now.timeIntervalSince(cachedTabGroupCheckedAt) < 1.5 {
+            detectedTabGroup = cachedTabGroupName
+        } else {
+            let freshlyRead = Self.readActiveTabGroupName(in: axWin)
+            cachedTabGroupWindow = axWin
+            cachedTabGroupCheckedAt = now
+            cachedTabGroupName = freshlyRead
+            detectedTabGroup = freshlyRead
+        }
         let tabGroupChanged = updateActiveTabGroupName(detectedTabGroup)
         if isLockedToCurrentWindow && lockedAXWindow == nil {
             lockedAXWindow = axWin
         }
 
         guard let axRect = Self.readAXFrame(of: axWin) else {
-            trackedWindow = nil
+            if trackedWindow != nil { trackedWindow = nil }
             if notify { onStateChanged?() }
             return
         }
@@ -293,7 +392,19 @@ final class SafariWindowTracker: ObservableObject {
         let title = Self.readStringAttribute(axWin, kAXTitleAttribute as CFString) ?? "Safari"
         let isMinimized = Self.readBoolAttribute(axWin, kAXMinimizedAttribute as CFString) ?? false
         let isFullScreen = Self.readBoolAttribute(axWin, "AXFullScreen" as CFString) ?? false
-        let windowNumber = safariPID.flatMap { Self.matchCGWindowNumber(pid: $0, axFrame: axRect) }
+        let windowNumber: Int?
+        if let pid = safariPID,
+           cachedWindowNumberPID == pid,
+           cachedWindowNumberFrame == axRect,
+           let cachedWindowNumber {
+            windowNumber = cachedWindowNumber
+        } else {
+            let resolvedNum = safariPID.flatMap { Self.matchCGWindowNumber(pid: $0, axFrame: axRect) }
+            cachedWindowNumberPID = safariPID
+            cachedWindowNumberFrame = axRect
+            cachedWindowNumber = resolvedNum
+            windowNumber = resolvedNum
+        }
 
         let next = TrackedSafariWindow(
             cgWindowNumber: windowNumber,
@@ -374,27 +485,29 @@ final class SafariWindowTracker: ObservableObject {
         }
     }
 
-    private func syncRunningSafariAndAttach(allowFollow: Bool = false) {
+    private func syncRunningSafariAndAttach(allowFollow: Bool = false, forceTabGroupRefresh: Bool = false) {
         let safariApp = NSRunningApplication.runningApplications(withBundleIdentifier: Self.safariBundleID).first
         let front = NSWorkspace.shared.frontmostApplication
         let ownBundleID = Bundle.main.bundleIdentifier
 
         if front?.bundleIdentifier == Self.safariBundleID {
             let becameSafari = (frontmostApp != .safari)
-            frontmostApp = .safari
+            if frontmostApp != .safari { frontmostApp = .safari }
+            lastRaisedAt = .distantPast
             if becameSafari {
                 onSafariTabHintChanged?()
             }
         } else if front?.processIdentifier == ProcessInfo.processInfo.processIdentifier
             || (ownBundleID != nil && front?.bundleIdentifier == ownBundleID) {
-            frontmostApp = .safariPi
+            if frontmostApp != .safariPi { frontmostApp = .safariPi }
         } else {
-            frontmostApp = .other
+            if frontmostApp != .other { frontmostApp = .other }
+            lastRaisedAt = .distantPast
         }
 
         if let safariApp {
-            isSafariRunning = true
-            isSafariHidden = safariApp.isHidden
+            if !isSafariRunning { isSafariRunning = true }
+            if isSafariHidden != safariApp.isHidden { isSafariHidden = safariApp.isHidden }
             let pid = safariApp.processIdentifier
             if pid != safariPID || safariApp.launchDate != safariLaunchDate {
                 processEpoch = UUID(); contextGeneration = UUID()
@@ -419,7 +532,7 @@ final class SafariWindowTracker: ObservableObject {
             trackedWindow = nil
         }
 
-        refreshTrackedWindow(allowFollow: allowFollow)
+        refreshTrackedWindow(allowFollow: allowFollow, forceTabGroupRefresh: forceTabGroupRefresh)
     }
 
     private func attachAXObserver(for pid: pid_t) {
@@ -469,6 +582,10 @@ final class SafariWindowTracker: ObservableObject {
 
     private func detachAXObserver() {
         selectionTargets.removeAll(); selectionWindow = nil; selectionCheckedAt = .distantPast
+        if let prev = observedDestroyedWindow, let observer = axObserver {
+            _ = AXObserverRemoveNotification(observer, prev, kAXUIElementDestroyedNotification as CFString)
+        }
+        observedDestroyedWindow = nil
         if let observer = axObserver {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
             axObserver = nil
@@ -525,15 +642,24 @@ final class SafariWindowTracker: ObservableObject {
            source == suppressedAXWindow, Date() < suppressUntil {
             return
         }
-        if name == kAXUIElementDestroyedNotification, source == currentAXWindow {
-            updateCurrentWindow(nil)
-            currentAXWindow = nil
-            if source == lockedAXWindow {
-                lockedAXWindow = nil
-                updatingLock = true; isLockedToCurrentWindow = false; updatingLock = false
+        var destroyedWindow: AXUIElement?
+        if name == kAXUIElementDestroyedNotification {
+            let matchesCurrent = source == currentAXWindow || source == observedDestroyedWindow || (currentAXWindow.map(Self.isDestroyedWindow) ?? false)
+            if matchesCurrent {
+                destroyedWindow = currentAXWindow ?? source
+                updateCurrentWindow(nil)
+                currentAXWindow = nil
+                if source == lockedAXWindow || (lockedAXWindow.map(Self.isDestroyedWindow) ?? false) {
+                    lockedAXWindow = nil
+                    updatingLock = true; isLockedToCurrentWindow = false; updatingLock = false
+                }
             }
         }
-        refreshTrackedWindow()
+        let needsTabGroupRefresh = name == kAXSelectedChildrenChangedNotification
+            || name == kAXFocusedWindowChangedNotification
+            || name == kAXMainWindowChangedNotification
+            || name == kAXWindowCreatedNotification
+        refreshTrackedWindow(notify: true, allowFollow: false, excluding: destroyedWindow, forceTabGroupRefresh: needsTabGroupRefresh)
 
         if name == kAXWindowResizedNotification, source == currentAXWindow,
            targetAvailable, let frame = trackedWindow?.appKitFrame {
@@ -550,8 +676,9 @@ final class SafariWindowTracker: ObservableObject {
         }
     }
 
-    private func resolveTargetAXWindow(allowFollow: Bool) -> AXUIElement? {
-        guard let appElement = safariAXApp, let windows = Self.readWindows(appElement) else { return nil }
+    private func resolveTargetAXWindow(allowFollow: Bool, excluding: AXUIElement? = nil) -> AXUIElement? {
+        guard let appElement = safariAXApp, var windows = Self.readWindows(appElement) else { return nil }
+        if let excluding { windows.removeAll { $0 == excluding } }
         if isLockedToCurrentWindow, let locked = lockedAXWindow, !windows.contains(locked) {
             // A temporarily incomplete AXWindows list is not destruction proof.
             guard Self.isDestroyedWindow(locked) else { return nil }

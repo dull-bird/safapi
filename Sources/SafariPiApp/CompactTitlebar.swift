@@ -1,4 +1,5 @@
 import AppKit
+import SafariPiCore
 import SwiftUI
 
 private final class DraggableTitlebarHostingView<Content: View>: NSHostingView<Content> {
@@ -39,18 +40,24 @@ struct CompactTitlebarIdentity: View {
 
 struct CompactTitlebarActions<Tabs: View, Settings: View>: View {
     @ObservedObject var presentation: CompanionPresentation
+    var showSnap: Bool = false
     let snap: () -> Void
     let newConversation: () -> Void
     let tabs: Tabs
     let settings: Settings
+    @AppStorage(AppLanguage.defaultsKey) private var appLanguageRaw = AppLanguage.zhHans.rawValue
+    private var lang: ResolvedAppLanguage { AppLanguage.from(raw: appLanguageRaw).resolved() }
     var body: some View {
         HStack(spacing: 4) {
-            action("rectangle.split.2x1", "自动分屏吸附 Safari", perform: snap)
-            action("square.stack", "浏览 Safari 标签页") { presentation.toggleTabs() }
+            Spacer(minLength: 0)
+            if showSnap {
+                action("rectangle.split.2x1", L10n.t("重新吸附并分屏 Safari", "Re-dock beside Safari", lang), perform: snap)
+            }
+            action("square.stack", L10n.t("浏览 Safari 标签页", "Browse Safari Tabs", lang)) { presentation.toggleTabs() }
                 .popover(isPresented: $presentation.showsTabs, arrowEdge: .bottom) { tabs }
-            action("square.and.pencil", "新建 Pi 对话", perform: newConversation)
+            action("square.and.pencil", L10n.t("新建对话 (⌘N)", "New Conversation (⌘N)", lang), perform: newConversation)
                 .disabled(!presentation.canStartNewConversation)
-            action("ellipsis.circle", "SafaPi 设置") { presentation.toggleSettings() }
+            action("ellipsis.circle", L10n.t("SafaPi 设置", "SafaPi Settings", lang)) { presentation.toggleSettings() }
                 .popover(isPresented: $presentation.showsSettings, arrowEdge: .bottom) { settings }
         }.font(.system(size: 12)).padding(.horizontal, 2)
     }
@@ -60,20 +67,50 @@ struct CompactTitlebarActions<Tabs: View, Settings: View>: View {
     }
 }
 
+@MainActor
+struct CompanionTitlebarActions<Tabs: View, Settings: View>: View {
+    @ObservedObject var controller: CompanionPanelController
+    @ObservedObject var tracker: SafariWindowTracker
+    @ObservedObject var presentation: CompanionPresentation
+    let snap: () -> Void
+    let newConversation: () -> Void
+    let tabs: Tabs
+    let settings: Settings
+    private var needsSnapButton: Bool {
+        tracker.trackedWindow != nil && (
+            controller.isSafariInFullScreen
+            || controller.isOverlappingSafariWarning
+            || (controller.currentPlacementMode != .sideBySide && controller.currentPlacementMode != .shrunkSafariSideBySide)
+        )
+    }
+    var body: some View {
+        CompactTitlebarActions(
+            presentation: presentation,
+            showSnap: needsSnapButton,
+            snap: snap,
+            newConversation: newConversation,
+            tabs: tabs,
+            settings: settings
+        )
+    }
+}
+
 struct CompanionTitlebarIdentity: View {
     @ObservedObject var controller: CompanionPanelController
     @ObservedObject var tracker: SafariWindowTracker
     @ObservedObject var permissions: PermissionsManager
+    @AppStorage(AppLanguage.defaultsKey) private var appLanguageRaw = AppLanguage.zhHans.rawValue
+    private var lang: ResolvedAppLanguage { AppLanguage.from(raw: appLanguageRaw).resolved() }
     private var state: (String, Color) {
-        if !permissions.isAccessibilityTrusted { return ("需授权", .orange) }
-        if !tracker.isSafariRunning { return ("待连接", .secondary) }
-        if tracker.trackedWindow == nil { return ("待窗口", .secondary) }
-        if controller.isSafariInFullScreen { return ("全屏", .blue) }
-        if controller.isOverlappingSafariWarning { return ("待分屏", .orange) }
+        if !permissions.isAccessibilityTrusted { return (L10n.t("需授权", "Access Needed", lang), .orange) }
+        if !tracker.isSafariRunning { return (L10n.t("待连接", "Waiting", lang), .secondary) }
+        if tracker.trackedWindow == nil { return (L10n.t("待窗口", "No Window", lang), .secondary) }
+        if controller.isSafariInFullScreen { return (L10n.t("全屏", "Full Screen", lang), .blue) }
+        if controller.isOverlappingSafariWarning { return (L10n.t("待分屏", "Overlap", lang), .orange) }
         switch controller.currentPlacementMode {
-        case .sideBySide, .shrunkSafariSideBySide: return ("已分屏", .green)
-        case .fullScreenOverlay: return ("全屏浮层", .blue)
-        case .narrowOverlay: return ("窄屏浮层", .orange)
+        case .sideBySide, .shrunkSafariSideBySide: return (L10n.t("已分屏", "Docked", lang), .green)
+        case .fullScreenOverlay: return (L10n.t("全屏浮层", "Overlay", lang), .blue)
+        case .narrowOverlay: return (L10n.t("窄屏浮层", "Compact", lang), .orange)
         }
     }
     var body: some View { CompactTitlebarIdentity(status: state.0, color: state.1) }

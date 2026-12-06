@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "id": "mail-draft",
+  "version": "1.0.0",
+  "name": {
+    "zh": "邮件与表单隐私起草",
+    "en": "Mail & Form Safe Drafts"
+  },
+  "description": {
+    "zh": "对网页邮箱页面关闭自动导读；交互时先确认收件人、立场与语气，再生成 A2UI 确认卡或草稿。",
+    "en": "Disables unsolicited proactive reading on webmail and enforces clarify-first drafting with A2UI review."
+  },
+  "author": "SafaPi",
+  "priority": 80,
+  "match": {
+    "hosts": ["mail.google.com", "outlook.live.com", "outlook.office.com", "outlook.office365.com", "mail.qq.com", "mail.163.com", "mail.proton.me", "app.fastmail.com"],
+    "hostPrefixes": ["mail.", "webmail."]
+  },
+  "proactive": {
+    "enabled": false,
+    "chatGuidance": {
+      "zh": "这是网页邮箱或敏感沟通页面。绝对不要调用 web_search 上传任何邮件隐私信息；起草前必须先用 2 到 3 个简短问题确认用户立场、要点与语气。填写入网页输入框前优先使用 safari_a2ui 展示草稿确认卡让用户修改核对，再在确认后调用 safari_fill_field，绝不自动点击发送。",
+      "en": "Never send private mail content to web search. Always clarify intent in 2 to 3 short questions first, show an A2UI review card via safari_a2ui if helpful before calling safari_fill_field, and never send."
+    },
+    "a2uiGuidance": {
+      "zh": "在填表或写邮件场景下，先用 safari_a2ui 展示包含 TextField、CheckBox 的草稿确认卡片，经用户确认后再填写网页。",
+      "en": "Use safari_a2ui with editable TextField and CheckBox review controls before filling sensitive mail or form fields."
+    }
+  },
+  "quickActions": [
+    {
+      "id": "clarify-reply",
+      "label": { "zh": "核对收件并起草回复", "en": "Clarify & Draft Reply" },
+      "icon": "arrowshape.turn.up.left",
+      "requiresClarification": true,
+      "prompt": {
+        "zh": "帮我针对当前邮件线程起草回复：请先读当前可见上下文并用两句话概括，再问我 2 到 3 个简短问题确认态度、必须说明的信息与语气，不要直接乱编成稿。",
+        "en": "Read the visible email thread, summarize it in two sentences, and ask 2 to 3 brief questions about my decision, key points, and tone before drafting."
+      }
+    },
+    {
+      "id": "summarize-thread",
+      "label": { "zh": "提炼待办与截止时间", "en": "Action Items & Dates" },
+      "icon": "checklist",
+      "prompt": {
+        "zh": "只依据当前真正展开可见的邮件正文，列出对方要求我做什么、截止时间与关键人名/数字，未展开历史不要脑补。",
+        "en": "List concrete requests, deadlines, and figures from currently visible email content without guessing collapsed history."
+      }
+    }
+  ]
+}

@@ -1,0 +1,190 @@
+{
+  "schemaVersion": 1,
+  "id": "leetcode",
+  "version": "1.0.0",
+  "name": {
+    "zh": "LeetCode 刷题教练",
+    "en": "LeetCode Problem Coach"
+  },
+  "description": {
+    "zh": "防剧透苏格拉底式算法伴读，提取难度与标签，并提供渐进式提示 A2UI 教练卡。",
+    "en": "Spoiler-free algorithmic coaching with difficulty/topic extraction and interactive hint card."
+  },
+  "author": "SafaPi",
+  "priority": 75,
+  "category": "code",
+  "match": {
+    "hosts": ["leetcode.com", "leetcode.cn"],
+    "pathPatterns": ["^/problems/[^/]+"]
+  },
+  "proactive": {
+    "introGuidance": {
+      "zh": "用一两句话帮用户把这道题翻译成清晰的抽象模型与数据规模约束（例如暴力为什么超时），绝不直接剧透最终算法名字或贴出代码。",
+      "en": "Translate the problem statement into its core mathematical abstraction and input constraints without spoiling the solution or pasting code."
+    },
+    "chatGuidance": {
+      "zh": "这是 LeetCode 题目页。除非用户明确要求给完整代码，否则优先循序渐进启发思考（约束分析 -> 直觉切入 -> 关键状态转移 -> 边界用例）。",
+      "en": "Guide step-by-step from input constraints and brute-force bottleneck to key invariant unless full code is explicitly requested."
+    }
+  },
+  "extract": {
+    "excludeSelectors": ["nav", "footer"],
+    "fields": {
+      "difficulty": ".text-difficulty-easy, .text-difficulty-medium, .text-difficulty-hard, [class*='text-olive'], [class*='text-yellow'], [class*='text-pink']",
+      "topics": "a[href*='/tag/']"
+    }
+  },
+  "quickActions": [
+    {
+      "id": "coach-card",
+      "label": { "zh": "刷题教练卡", "en": "Coach Card" },
+      "icon": "lightbulb",
+      "a2uiSurface": {
+        "action": "render",
+        "surfaceId": "leetcode_coach_card",
+        "title": "渐进提示设置",
+        "subtitle": "按当前卡住的位置选择提示颗粒度，避免直接剧透整题",
+        "root": "root",
+        "components": [
+          {
+            "id": "root",
+            "component": "Column",
+            "children": ["hint_level", "no_code_toggle", "btn_row"]
+          },
+          {
+            "id": "hint_level",
+            "component": "ChoicePicker",
+            "label": "你需要哪一层提示",
+            "value": { "path": "/coach/level" },
+            "options": [
+              { "value": "intuition", "label": "第 1 步：核心直觉与切入角度" },
+              { "value": "structure", "label": "第 2 步：关键数据结构 / 状态定义" },
+              { "value": "complexity", "label": "反推可接受时间与空间复杂度" },
+              { "value": "edge_cases", "label": "最容易 WA 的边界条件清单" }
+            ]
+          },
+          {
+            "id": "no_code_toggle",
+            "component": "CheckBox",
+            "label": "严禁贴完整代码（保持防剧透）",
+            "value": { "path": "/coach/noCode" }
+          },
+          {
+            "id": "btn_row",
+            "component": "Row",
+            "children": ["go_btn", "close_btn"]
+          },
+          {
+            "id": "go_btn",
+            "component": "Button",
+            "label": "获取当前提示",
+            "style": "primary",
+            "action": {
+              "name": "leetcode_request_hint",
+              "dismissOnSubmit": true,
+              "context": {
+                "level": { "path": "/coach/level" },
+                "noCode": { "path": "/coach/noCode" }
+              }
+            }
+          },
+          {
+            "id": "close_btn",
+            "component": "Button",
+            "label": "关闭",
+            "style": "ghost",
+            "action": { "name": "dismiss" }
+          }
+        ],
+        "dataModel": {
+          "coach": {
+            "level": "intuition",
+            "noCode": true
+          }
+        }
+      },
+      "a2uiSurfaceEn": {
+        "action": "render",
+        "surfaceId": "leetcode_coach_card",
+        "title": "Progressive Hint Settings",
+        "subtitle": "Choose hint granularity without spoiling the full solution.",
+        "root": "root",
+        "components": [
+          {
+            "id": "root",
+            "component": "Column",
+            "children": ["hint_level", "no_code_toggle", "btn_row"]
+          },
+          {
+            "id": "hint_level",
+            "component": "ChoicePicker",
+            "label": "Hint level",
+            "value": { "path": "/coach/level" },
+            "options": [
+              { "value": "intuition", "label": "Step 1: Core intuition & entry angle" },
+              { "value": "structure", "label": "Step 2: Key data structure / invariant" },
+              { "value": "complexity", "label": "Target time & space complexity" },
+              { "value": "edge_cases", "label": "Common WA edge cases checklist" }
+            ]
+          },
+          {
+            "id": "no_code_toggle",
+            "component": "CheckBox",
+            "label": "No full code spoilers",
+            "value": { "path": "/coach/noCode" }
+          },
+          {
+            "id": "btn_row",
+            "component": "Row",
+            "children": ["go_btn", "close_btn"]
+          },
+          {
+            "id": "go_btn",
+            "component": "Button",
+            "label": "Get Hint",
+            "style": "primary",
+            "action": {
+              "name": "leetcode_request_hint",
+              "dismissOnSubmit": true,
+              "context": {
+                "level": { "path": "/coach/level" },
+                "noCode": { "path": "/coach/noCode" }
+              }
+            }
+          },
+          {
+            "id": "close_btn",
+            "component": "Button",
+            "label": "Close",
+            "style": "ghost",
+            "action": { "name": "dismiss" }
+          }
+        ],
+        "dataModel": {
+          "coach": {
+            "level": "intuition",
+            "noCode": true
+          }
+        }
+      }
+    },
+    {
+      "id": "one-step-hint",
+      "label": { "zh": "只要一步提示", "en": "One-Step Hint" },
+      "icon": "sparkles",
+      "prompt": {
+        "zh": "只给一个能帮我找到解题突破口的直觉提示，不要贴代码，也先别直接说出具体标准算法名字。",
+        "en": "Give me just one intuition nudge toward the insight without writing code or spoiling the named algorithm."
+      }
+    },
+    {
+      "id": "complexity-check",
+      "label": { "zh": "看复杂度边界", "en": "Complexity Bounds" },
+      "icon": "waveform.path.ecg",
+      "prompt": {
+        "zh": "结合本题数据规模，帮我反推可接受的时间/空间复杂度上限，以及常规暴力解会在哪一步超时。",
+        "en": "Analyze what time/space complexity classes fit the stated input constraints and why brute force times out."
+      }
+    }
+  ]
+}

@@ -10,12 +10,25 @@ const ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
 const RUNTIME = join(ROOT, 'Resources/safari-acp-runtime.mjs');
 const MCP_SERVER = join(ROOT, 'Resources/safari-mcp-server.mjs');
 
-function createMockAcpScript(dir) {
+function createMockAcpScript(dir, { includeOffThinking = false, extraModels = [] } = {}) {
   const path = join(dir, 'mock-acp.mjs');
+  const modelOptions = [
+    { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+    { value: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5' },
+    ...extraModels,
+  ];
+  const thoughtOptions = [
+    ...(includeOffThinking ? [{ value: 'off', name: 'Off' }] : []),
+    { value: 'low', name: 'Low' },
+    { value: 'medium', name: 'Medium' },
+    { value: 'high', name: 'High' },
+    { value: 'xhigh', name: 'Extra' },
+  ];
   writeFileSync(path, `
 import { spawn } from 'node:child_process';
 
 let sessionSeq = 0;
+let sessionNewCalls = 0;
 let mcpProc = null;
 let mcpBuf = '';
 let mcpReqId = 1;
@@ -76,10 +89,7 @@ function configOptions() {
       category: 'model',
       type: 'select',
       currentValue: currentModel,
-      options: [
-        { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
-        { value: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5' },
-      ],
+      options: ${JSON.stringify(modelOptions)},
     },
     {
       id: 'thought_level',
@@ -87,12 +97,7 @@ function configOptions() {
       category: 'thought_level',
       type: 'select',
       currentValue: currentThought,
-      options: [
-        { value: 'low', name: 'Low' },
-        { value: 'medium', name: 'Medium' },
-        { value: 'high', name: 'High' },
-        { value: 'xhigh', name: 'Extra' },
-      ],
+      options: ${JSON.stringify(thoughtOptions)},
     },
   ];
 }
@@ -130,6 +135,7 @@ async function handle(msg) {
     return;
   }
   if (method === 'session/new') {
+    sessionNewCalls++;
     const sid = 'sess-' + (++sessionSeq);
     if (!mcpProc && Array.isArray(params?.mcpServers) && params.mcpServers.length) {
       spawnMcp(params.mcpServers[0]);
@@ -152,6 +158,28 @@ async function handle(msg) {
   if (method === 'session/prompt') {
     const sid = params.sessionId;
     const promptText = params.prompt?.[0]?.text || '';
+    if (promptText.includes('translate_batch_probe') || promptText.includes('[Host-approved webpage paragraphs to translate')) {
+      const m = promptText.match(/"id":"([^"]+)"/);
+      const blockId = m ? m[1] : 'b1';
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: sid,
+          update: {
+            sessionUpdate: 'agent_message_chunk',
+            content: {
+              type: 'text',
+              text: JSON.stringify({
+                t: { [blockId]: '译:' + currentModel + ':' + currentThought + ':new=' + sessionNewCalls + ':sid=' + sid },
+              }),
+            },
+          },
+        },
+      });
+      send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn', usage: { inputTokens: 8, outputTokens: 12, totalTokens: 20 } } });
+      return;
+    }
     if (promptText.includes('陪读准备资料')) {
       send({
         jsonrpc: '2.0',
@@ -218,12 +246,29 @@ async function handle(msg) {
     });
     const tabAllowed = tabPerm?.outcome?.optionId === 'allow';
 
+    const a2uiPerm = await requestClient('session/request_permission', {
+      sessionId: sid,
+      toolCall: { toolCallId: 'tc-a2ui', name: 'mcp_safapi_safari_a2ui', title: 'Run mcp_safapi_safari_a2ui', kind: 'other' },
+      options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'reject', kind: 'reject_once' }],
+    });
+    const a2uiAllowed = a2uiPerm?.outcome?.optionId === 'allow';
+
     send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: sid, update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Checking active tab.' } } } });
     send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: sid, update: { sessionUpdate: 'tool_call', toolCallId: 'tc-good', name: 'mcp_safapi_safari_current_tab', title: 'Run mcp_safapi_safari_current_tab', rawInput: { includeContent: false, toolSummary: 'Get tab' } } } });
     const mcpResult = await callMcp('tools/call', { name: 'safari_current_tab', arguments: { includeContent: false, toolSummary: 'Get tab' } });
     send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: sid, update: { sessionUpdate: 'tool_call_update', toolCallId: 'tc-good', status: 'completed', content: mcpResult.content } } });
 
-    const replyText = 'shellRejected=' + shellRejected + ',foreignRejected=' + foreignRejected + ',agyTabAllowed=' + agyTabAllowed + ',tabAllowed=' + tabAllowed + ',tab=' + mcpResult.content[0].text;
+    const a2uiResult = await callMcp('tools/call', {
+      name: 'safari_a2ui',
+      arguments: {
+        action: 'render',
+        surfaceId: 'demo-card',
+        title: 'Demo',
+        components: [{ id: 'root', component: 'Text', text: 'Hello A2UI' }],
+      },
+    });
+
+    const replyText = 'shellRejected=' + shellRejected + ',foreignRejected=' + foreignRejected + ',agyTabAllowed=' + agyTabAllowed + ',tabAllowed=' + tabAllowed + ',a2uiAllowed=' + a2uiAllowed + ',a2ui=' + a2uiResult.content[0].text + ',tab=' + mcpResult.content[0].text;
     send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: sid, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: replyText } } } });
     send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn', usage: { inputTokens: 12, outputTokens: 18, totalTokens: 30 } } });
   }
@@ -241,6 +286,9 @@ async function assertDiscoverFallbackAndList() {
   const listed = await callMcp('tools/list', {});
   if (!listed?.tools?.some(t => t.name === 'safari_current_tab')) {
     throw new Error('safari_current_tab missing from MCP tools/list');
+  }
+  if (!listed?.tools?.some(t => t.name === 'safari_a2ui')) {
+    throw new Error('safari_a2ui missing from MCP tools/list');
   }
 }
 `);
@@ -282,6 +330,9 @@ test('safari-acp-runtime bridges ACP models, MCP tool calls, permission gating, 
           if (payload.operation === 'current_tab') {
             lastCurrentTabArgs = payload.args;
             responseData = { title: 'Test Page', url: 'https://example.org' };
+          }
+          else if (payload.operation === 'a2ui') {
+            responseData = { protocol: 'a2ui/1.0', surfaceId: payload.args?.surfaceId || 'main', appliedMessages: 2 };
           }
           else if (payload.operation === 'ping') responseData = { pong: true };
           else if (payload.operation === 'intro_context') {
@@ -344,7 +395,9 @@ test('safari-acp-runtime bridges ACP models, MCP tool calls, permission gating, 
     await sendCmd('r4', { type: 'prompt', message: '/safapi-capabilities' });
     const capNotify = await waitFor(r => r.type === 'extension_ui_request' && r.method === 'notify' && r.message?.includes('safapi-capabilities/1'));
     const capPayload = JSON.parse(capNotify.message);
-    assert.equal(capPayload.tools.length, 18);
+    assert.equal(capPayload.tools.length, 20);
+    assert.ok(capPayload.tools.some(t => t.name === 'safari_a2ui'));
+    assert.ok(capPayload.tools.some(t => t.name === 'safari_translate_page'));
 
     // Scope switch check
     const scopeUUID = '11111111-1111-4111-8111-111111111111';
@@ -368,6 +421,8 @@ test('safari-acp-runtime bridges ACP models, MCP tool calls, permission gating, 
     assert.ok(textBlock.includes('foreignRejected=true'));
     assert.ok(textBlock.includes('agyTabAllowed=true'));
     assert.ok(textBlock.includes('tabAllowed=true'));
+    assert.ok(textBlock.includes('a2uiAllowed=true'));
+    assert.ok(textBlock.includes('demo-card'));
     assert.ok(textBlock.includes('https://example.org'));
 
     // Intro check (must NOT overwrite global thinkingLevel 'high')
@@ -395,6 +450,145 @@ test('safari-acp-runtime bridges ACP models, MCP tool calls, permission gating, 
     const stateAfter = await sendCmd('r10', { type: 'get_state' });
     assert.equal(stateAfter.data.model.id, 'claude-sonnet-5-5');
     assert.equal(stateAfter.data.thinkingLevel, 'medium');
+
+    proc.stdin.end();
+    await new Promise(res => proc.once('exit', res));
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('safari-acp-runtime /safapi-translate applies off thinking, honors preferredModel, and reuses pooled sessions', async () => {
+  const work = mkdtempSync(join(tmpdir(), 'safapi-acp-tx-test-'));
+  try {
+    const mockAcp = createMockAcpScript(work, {
+      includeOffThinking: true,
+      extraModels: [{ value: 'gemini-3-flash-lite', name: 'Gemini 3 Flash Lite' }],
+    });
+    const proc = spawn(process.execPath, [
+      RUNTIME,
+      '--acp-command', process.execPath,
+      '--acp-args-json', JSON.stringify([mockAcp]),
+      '--provider-id', 'antigravity',
+      '--app-model', 'gemini-4-neon',
+      '--app-thinking', 'high',
+      '--system-prompt', 'You are SafaPi.',
+      '--session-dir', work,
+      '--mcp-server', MCP_SERVER,
+    ], { stdio: ['pipe', 'pipe', 'pipe'] });
+
+    const records = [];
+    const waiters = [];
+    let currentBatchReply = null;
+    let buf = '';
+    proc.stdout.on('data', chunk => {
+      buf += chunk.toString('utf8');
+      const lines = buf.split('\n');
+      buf = lines.pop() ?? '';
+      for (const raw of lines) {
+        if (!raw.trim()) continue;
+        const rec = JSON.parse(raw);
+        records.push(rec);
+        if (rec.type === 'extension_ui_request' && rec.method === 'input') {
+          const payload = JSON.parse(rec.title);
+          const responseData = payload.operation === 'translate_batch_context' ? currentBatchReply : {};
+          proc.stdin.write(JSON.stringify({
+            type: 'extension_ui_response',
+            id: rec.id,
+            value: JSON.stringify({ ok: true, data: responseData }),
+          }) + '\n');
+        }
+        for (let i = waiters.length - 1; i >= 0; i--) {
+          if (waiters[i].pred(rec)) {
+            const w = waiters.splice(i, 1)[0];
+            w.res(rec);
+          }
+        }
+      }
+    });
+
+    const waitFor = (pred, timeoutMs = 8000) => {
+      const existing = records.find(pred);
+      if (existing) return Promise.resolve(existing);
+      return new Promise((res, rej) => {
+        const timer = setTimeout(() => rej(new Error('Timed out waiting for RPC record')), timeoutMs);
+        waiters.push({ pred, res: r => { clearTimeout(timer); res(r); } });
+      });
+    };
+    const sendCmd = async (id, obj) => {
+      proc.stdin.write(JSON.stringify({ id, ...obj }) + '\n');
+      return await waitFor(r => r.type === 'response' && r.id === id);
+    };
+
+    // Wait for boot ready
+    await sendCmd('s0', { type: 'get_state' });
+
+    // Batch 1 (auto): selects gemini-3-flash-lite + thought_level=off, creates pooled session
+    const n1 = '11111111-1111-4111-8111-111111111101';
+    currentBatchReply = {
+      scope: 'standalone',
+      url: 'https://example.org',
+      documentId: 'doc-1',
+      targetLanguage: 'Simplified Chinese (简体中文)',
+      preferredModel: 'auto',
+      blocks: [{ elementId: 'b1', kind: 'p', text: 'First paragraph' }],
+    };
+    await sendCmd('t1', { type: 'prompt', message: `/safapi-translate batch ${n1}` });
+    const res1 = JSON.parse((await waitFor(r => r.type === 'extension_ui_request' && r.method === 'notify' && r.message?.includes(n1))).message);
+    assert.equal(res1.status, 'ok');
+    assert.equal(res1.model, 'Gemini 3 Flash Lite');
+    assert.match(res1.translations[0].text, /^译:gemini-3-flash-lite:off:new=2:sid=sess-2$/);
+
+    // Batch 2 (auto): must REUSE pooled sess-2 with zero extra session/new call!
+    const n2 = '11111111-1111-4111-8111-111111111102';
+    currentBatchReply = {
+      scope: 'standalone',
+      url: 'https://example.org',
+      documentId: 'doc-1',
+      targetLanguage: 'Simplified Chinese (简体中文)',
+      preferredModel: 'auto',
+      blocks: [{ elementId: 'b2', kind: 'p', text: 'Second paragraph' }],
+    };
+    await sendCmd('t2', { type: 'prompt', message: `/safapi-translate batch ${n2}` });
+    const res2 = JSON.parse((await waitFor(r => r.type === 'extension_ui_request' && r.method === 'notify' && r.message?.includes(n2))).message);
+    assert.equal(res2.status, 'ok');
+    assert.match(res2.translations[0].text, /^译:gemini-3-flash-lite:off:new=2:sid=sess-2$/);
+
+    // Batch 3 (explicit preferredModel): uses Claude Sonnet 5.5 + off thinking while leaving main chat model intact
+    const n3 = '11111111-1111-4111-8111-111111111103';
+    currentBatchReply = {
+      scope: 'standalone',
+      url: 'https://example.org',
+      documentId: 'doc-1',
+      targetLanguage: 'Simplified Chinese (简体中文)',
+      preferredModel: 'antigravity/claude-sonnet-5-5',
+      blocks: [{ elementId: 'b3', kind: 'p', text: 'Third paragraph' }],
+    };
+    await sendCmd('t3', { type: 'prompt', message: `/safapi-translate batch ${n3}` });
+    const res3 = JSON.parse((await waitFor(r => r.type === 'extension_ui_request' && r.method === 'notify' && r.message?.includes(n3))).message);
+    assert.equal(res3.status, 'ok');
+    assert.equal(res3.model, 'Claude Sonnet 5.5');
+    assert.match(res3.translations[0].text, /^译:claude-sonnet-5-5:off:new=3:sid=sess-3$/);
+
+    const stateCheck = await sendCmd('s1', { type: 'get_state' });
+    assert.equal(stateCheck.data.model.id, 'gemini-4-neon');
+    assert.equal(stateCheck.data.thinkingLevel, 'high');
+
+    // Batch 4 (follow default): uses main chat model gemini-4-neon with thought_level=off
+    const n4 = '11111111-1111-4111-8111-111111111104';
+    currentBatchReply = {
+      scope: 'standalone',
+      url: 'https://example.org',
+      documentId: 'doc-1',
+      targetLanguage: 'Simplified Chinese (简体中文)',
+      preferredModel: 'follow',
+      blocks: [{ elementId: 'b4', kind: 'p', text: 'Fourth paragraph' }],
+    };
+    await sendCmd('t4', { type: 'prompt', message: `/safapi-translate batch ${n4}` });
+    const res4 = JSON.parse((await waitFor(r => r.type === 'extension_ui_request' && r.method === 'notify' && r.message?.includes(n4))).message);
+    assert.equal(res4.status, 'ok');
+    assert.equal(res4.model, 'Gemini 4 Neon');
+    assert.match(res4.translations[0].text, /^译:gemini-4-neon:off:new=4:sid=sess-4$/);
 
     proc.stdin.end();
     await new Promise(res => proc.once('exit', res));

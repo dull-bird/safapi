@@ -42,6 +42,7 @@ struct ChatComposerTextView: NSViewRepresentable {
     @Environment(\.interfaceFontFamily) private var fontFamily
     @Binding var text: String
     @Binding var measuredHeight: CGFloat
+    var focusNonce: UUID = UUID()
     let placeholder: String
     let onSubmit: (ComposerSubmitMode) -> Void
 
@@ -106,15 +107,23 @@ struct ChatComposerTextView: NSViewRepresentable {
             textView.string = text
             context.coordinator.recalculateHeight()
         }
+        if context.coordinator.lastFocusNonce != focusNonce {
+            context.coordinator.lastFocusNonce = focusNonce
+            DispatchQueue.main.async {
+                textView.window?.makeFirstResponder(textView)
+            }
+        }
     }
 
     @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: ChatComposerTextView
         weak var textView: ComposerNSTextView?
+        var lastFocusNonce: UUID
 
         init(_ parent: ChatComposerTextView) {
             self.parent = parent
+            self.lastFocusNonce = parent.focusNonce
         }
 
         func textDidChange(_ notification: Notification) {
@@ -146,6 +155,7 @@ struct ChatComposerField: View {
     @Environment(\.chatFontSize) private var fontSize
     @Environment(\.interfaceFontFamily) private var fontFamily
     @Binding var text: String
+    var focusNonce: UUID = UUID()
     let placeholder: String
     let onSubmit: (ComposerSubmitMode) -> Void
 
@@ -164,6 +174,7 @@ struct ChatComposerField: View {
             ChatComposerTextView(
                 text: $text,
                 measuredHeight: $measuredHeight,
+                focusNonce: focusNonce,
                 placeholder: placeholder,
                 onSubmit: onSubmit
             )

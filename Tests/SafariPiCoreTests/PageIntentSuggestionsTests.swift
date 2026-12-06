@@ -26,7 +26,12 @@ struct PageIntentSuggestionsTests {
         #expect(search.map(\.label).contains("挑出最靠谱来源"))
 
         let video = PageIntentSuggestions.localSuggestions(url: "https://www.bilibili.com/video/BV1xx411c7mD", hasVideo: true)
+        #expect(video.first?.label == "时间轴总结")
         #expect(video.map(\.label).contains("总结目前看点"))
+
+        let videoEn = PageIntentSuggestions.localSuggestions(url: "https://www.youtube.com/watch?v=abcdefghijk", hasVideo: true, language: .en)
+        #expect(videoEn.first?.label == "Timeline Summary")
+        #expect(videoEn.first?.prompt.contains("[MM:SS - MM:SS]") == true)
 
         let live = PageIntentSuggestions.localSuggestions(url: "https://example.org/dashboard", isLiveUpdating: true)
         #expect(live.map(\.label).contains("目前页面在干嘛"))

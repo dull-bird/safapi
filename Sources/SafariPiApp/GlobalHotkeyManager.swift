@@ -1,5 +1,6 @@
 import Carbon
 import Foundation
+import SafariPiCore
 
 @MainActor
 final class GlobalHotkeyManager {
@@ -8,6 +9,8 @@ final class GlobalHotkeyManager {
     private nonisolated(unsafe) var eventHandlerRef: EventHandlerRef?
     private let onTrigger: @MainActor () -> Void
     private let onCaptureSelection: (@MainActor () -> Void)?
+    private var currentToggleShortcut: GlobalShortcut = .defaultToggle
+    private var isTogglePausedForRecording = false
 
     // Signature 'SPi1'
     private static let hotKeySignature: OSType = 0x5350_6931
@@ -22,12 +25,75 @@ final class GlobalHotkeyManager {
         self.onCaptureSelection = onCaptureSelection
     }
 
-    /// Registers Option + Shift + P (toggle panel) and Option + Shift + A (add Safari selection to chat)
+    /// Registers the toggle panel shortcut (default Option + Shift + P) and Option + Shift + A (add Safari selection to chat)
     /// using Carbon RegisterEventHotKey (no Input Monitoring TCC required).
     @discardableResult
     func registerDefaultHotkey() -> Bool {
-        unregister()
+        register(toggleShortcut: .defaultToggle)
+    }
 
+    @discardableResult
+    func register(toggleShortcut: GlobalShortcut) -> Bool {
+        guard toggleShortcut.isValid else { return false }
+        guard ensureEventHandlerInstalled() else { return false }
+        registerSelectionHotkeyIfNeeded()
+
+        if let toggleHotKeyRef {
+            UnregisterEventHotKey(toggleHotKeyRef)
+            self.toggleHotKeyRef = nil
+        }
+
+        var newRef: EventHotKeyRef?
+        let toggleID = EventHotKeyID(signature: Self.hotKeySignature, id: Self.toggleHotKeyID)
+        let status = RegisterEventHotKey(
+            toggleShortcut.keyCode,
+            toggleShortcut.carbonModifiers,
+            toggleID,
+            GetApplicationEventTarget(),
+            0,
+            &newRef
+        )
+        if status == noErr, let newRef {
+            toggleHotKeyRef = newRef
+            currentToggleShortcut = toggleShortcut
+            isTogglePausedForRecording = false
+            return true
+        }
+
+        // Roll back to previous working toggle shortcut if registration failed.
+        if currentToggleShortcut.isValid {
+            var rollbackRef: EventHotKeyRef?
+            let rollbackStatus = RegisterEventHotKey(
+                currentToggleShortcut.keyCode,
+                currentToggleShortcut.carbonModifiers,
+                toggleID,
+                GetApplicationEventTarget(),
+                0,
+                &rollbackRef
+            )
+            if rollbackStatus == noErr {
+                toggleHotKeyRef = rollbackRef
+            }
+        }
+        return false
+    }
+
+    func pauseToggleForRecording() {
+        isTogglePausedForRecording = true
+        if let toggleHotKeyRef {
+            UnregisterEventHotKey(toggleHotKeyRef)
+            self.toggleHotKeyRef = nil
+        }
+    }
+
+    func resumeToggleAfterRecording() {
+        guard isTogglePausedForRecording else { return }
+        isTogglePausedForRecording = false
+        _ = register(toggleShortcut: currentToggleShortcut)
+    }
+
+    private func ensureEventHandlerInstalled() -> Bool {
+        if eventHandlerRef != nil { return true }
         var eventSpec = EventTypeSpec(
             eventClass: OSType(kEventClassKeyboard),
             eventKind: UInt32(kEventHotKeyPressed)
@@ -69,42 +135,24 @@ final class GlobalHotkeyManager {
             selfPtr,
             &eventHandlerRef
         )
+        return installStatus == noErr
+    }
 
-        guard installStatus == noErr else {
-            return false
-        }
-
-        let modifiers = UInt32(optionKey | shiftKey)
-        let toggleID = EventHotKeyID(signature: Self.hotKeySignature, id: Self.toggleHotKeyID)
-        let regStatus = RegisterEventHotKey(
-            UInt32(kVK_ANSI_P),
-            modifiers,
-            toggleID,
+    private func registerSelectionHotkeyIfNeeded() {
+        guard onCaptureSelection != nil, selectionHotKeyRef == nil else { return }
+        let selectionID = EventHotKeyID(signature: Self.hotKeySignature, id: Self.selectionHotKeyID)
+        _ = RegisterEventHotKey(
+            UInt32(kVK_ANSI_A),
+            UInt32(optionKey | shiftKey),
+            selectionID,
             GetApplicationEventTarget(),
             0,
-            &toggleHotKeyRef
+            &selectionHotKeyRef
         )
-
-        if regStatus != noErr {
-            unregister()
-            return false
-        }
-
-        if onCaptureSelection != nil {
-            let selectionID = EventHotKeyID(signature: Self.hotKeySignature, id: Self.selectionHotKeyID)
-            _ = RegisterEventHotKey(
-                UInt32(kVK_ANSI_A),
-                modifiers,
-                selectionID,
-                GetApplicationEventTarget(),
-                0,
-                &selectionHotKeyRef
-            )
-        }
-        return true
     }
 
     func unregister() {
+        isTogglePausedForRecording = false
         if let toggleHotKeyRef {
             UnregisterEventHotKey(toggleHotKeyRef)
             self.toggleHotKeyRef = nil

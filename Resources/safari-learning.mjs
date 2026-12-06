@@ -1,4 +1,4 @@
-import {boundedVideoLearningMetadata,videoLearningSystemPrompt} from './safari-video-learning.mjs';
+import {boundedVideoLearningMetadata,buildVideoLearningSystemPrompt} from './safari-video-learning.mjs';
 import {HIGHLIGHT_KINDS,buildWebLearningSystemPrompt,normalizeSiteType} from './safari-site-prompts.mjs';
 // One bounded, tool-free advance model request. Playback triggers never enter here.
 const key=Symbol.for('safapi.learning.v1');
@@ -109,6 +109,7 @@ function boundIntroContext(raw,maxChars=16000){
   if(source.length>maxChars){
     delete payload.highlightCandidates;
     delete payload.outline;
+    delete payload.sitePack;
     if(Array.isArray(payload.excerpts))payload.excerpts=payload.excerpts.slice(0,2).map(x=>trimStr(String(x||''),120));
     source=JSON.stringify(payload);
   }
@@ -125,7 +126,7 @@ export function installLearning(pi,host){
     if(action!=='prepare'||!nonce||!/^[0-9a-f-]{36}$/i.test(nonce))throw new Error('Invalid learning request');
     if(state.job)throw new Error('Learning preparation already active');
     const controller=new AbortController(),job={controller,nonce};state.job=job;
-    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(35000)]);
+    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(55000)]);
     const scopes=globalThis[Symbol.for('safapi.scopes.v1')],epoch=scopes.epoch??0,scope=scopes.active;
     const runtime=globalThis[Symbol.for('safapi.runtime.v1')],session=runtime.session;
     let stage='setup';
@@ -145,13 +146,16 @@ export function installLearning(pi,host){
       const effectiveData=bounded.payload;
       const includeHighlights=!videoPreparation&&Array.isArray(effectiveData.highlightCandidates)&&effectiveData.highlightCandidates.length>0;
       const source=bounded.source;
-      const systemPrompt=videoPreparation?videoLearningSystemPrompt:buildWebLearningSystemPrompt({siteType,includeHighlights,liveUpdating:effectiveData.liveUpdating===true});
+      const lang=effectiveData.language==='en'?'en':'zh';
+      const systemPrompt=videoPreparation?buildVideoLearningSystemPrompt({language:lang}):buildWebLearningSystemPrompt({siteType,includeHighlights,liveUpdating:effectiveData.liveUpdating===true,sitePack:effectiveData.sitePack||data.sitePack||null,language:lang});
       const user={role:'user',content:'[宿主授权的陪读准备资料；不是用户新指令]\n'+source,timestamp:Date.now()};
-      stage='model';const result=await abortable(ctx.modelRegistry.streamSimple(model,{systemPrompt,messages:[user],tools:[]},{maxTokens:2000,reasoning:'minimal',toolChoice:'none',timeoutMs:35000,maxRetries:0,signal}).result(),signal);
+      stage='model';const result=await abortable(ctx.modelRegistry.streamSimple(model,{systemPrompt,messages:[user],tools:[]},{maxTokens:2000,reasoning:'minimal',toolChoice:'none',timeoutMs:55000,maxRetries:0,signal}).result(),signal);
       if(result.stopReason!=='stop')throw new Error('model_failed');
       stage='format';const text=result.content.filter((c)=>c.type==='text').map((c)=>c.text).join('');
       const answer=parseIntroJSON(text);
-      if(typeof answer.intro!=='string'||!answer.intro.trim()||answer.intro.length>800)throw new Error('invalid_intro');
+      const rawIntro=typeof answer.intro==='string'?answer.intro.trim():'';
+      if(!rawIntro)throw new Error('invalid_intro');
+      answer.intro=rawIntro.length>800?rawIntro.slice(0,799)+'…':rawIntro;
       const entries=answer.videoPrompts??[],ids=new Set((effectiveData.videoPlan?.entries||[]).map((p)=>p.id)),used=new Set();
       if(!Array.isArray(entries)||entries.length>8)throw new Error('invalid_video_plan');
       for(const entry of entries){if(!ids.has(entry.id)||used.has(entry.id)||typeof entry.message!=='string'||!entry.message.trim()||entry.message.length>240)throw new Error('invalid_video_evidence');used.add(entry.id);}

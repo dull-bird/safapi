@@ -11,6 +11,18 @@ enum PiConnectionState: Equatable, Sendable {
     case error(String)
 
     var label: String {
+        label(for: .zh)
+    }
+
+    func label(for language: ResolvedAppLanguage) -> String {
+        if language == .en {
+            switch self {
+            case .stopped: return "Stopped"
+            case .starting: return "Connecting…"
+            case .ready: return "Connected"
+            case .error: return "Error"
+            }
+        }
         switch self {
         case .stopped: return "未启动"
         case .starting: return "启动中…"
@@ -27,13 +39,14 @@ enum PiClientError: Error, LocalizedError {
     case commandFailed(String)
 
     var errorDescription: String? {
+        let lang = L10n.resolved()
         switch self {
         case .binaryNotFound:
-            return "未检测到 pi 可执行文件（请确认已安装 @earendil-works/pi-coding-agent）。"
+            return L10n.t("未检测到 pi 可执行文件（请确认已安装 @earendil-works/pi-coding-agent）。", "pi executable not found (ensure @earendil-works/pi-coding-agent is installed).", lang)
         case .processNotRunning:
-            return "Pi 后台进程当前未运行。"
+            return L10n.t("Pi 后台进程当前未运行。", "Pi background process is not running.", lang)
         case .timeout(let cmd):
-            return "等待 Pi 响应超时（\(cmd)）。"
+            return L10n.t("等待 Pi 响应超时（\(cmd)）。", "Timed out waiting for Pi response (\(cmd)).", lang)
         case .commandFailed(let detail):
             return detail
         }
@@ -277,6 +290,11 @@ final class PiProcessTransport: @unchecked Sendable {
     }
 }
 
+struct TranslationBatchResult: Sendable {
+    let translations: [String: String]
+    let modelName: String?
+}
+
 @MainActor
 final class PiRpcClient: ObservableObject {
     @Published private(set) var activeBackend: AgentBackendKind
@@ -293,6 +311,7 @@ final class PiRpcClient: ObservableObject {
     @Published private(set) var pendingExtensionDialog: PiExtensionUIRequest?
     @Published private(set) var extensionStatusText: String?
     @Published private(set) var runtimeCapabilities: RuntimeCapabilities?
+    @Published private(set) var a2uiStore = A2UISurfaceStore()
     @Published private(set) var conversationScope = "standalone"
     private struct ConversationPreview { let scope: String; let transcript: PiChatTranscript }
     @Published private var conversationPreview: ConversationPreview?
@@ -303,11 +322,15 @@ final class PiRpcClient: ObservableObject {
     }
     var isRunningConversationInBackground: Bool { displayedConversationScope != conversationScope && hasNativeConversationWork }
     var backgroundConversationStatus: String {
-        nativeIdleUnconfirmed ? "原会话状态未确认；不会自动重发，可查看或手动停止。"
-            : "原会话仍在处理；完成后可发送当前草稿。"
+        let lang = preferences.resolvedLanguage
+        return nativeIdleUnconfirmed
+            ? L10n.t("上一页的回答状态未确认，可去看看或手动停止", "Previous reply status unconfirmed. Check or stop it.", lang)
+            : L10n.t("上一页还在回答，等它完成或停止后就能在这里发消息", "Another page is still replying. Wait or stop it to send here.", lang)
     }
     var displayedExtensionDialog: PiExtensionUIRequest? { displayedConversationScope == conversationScope ? pendingExtensionDialog : nil }
+    var displayedA2UISurfaces: [A2UISurface] { a2uiStore.surfaces(forScope: displayedConversationScope) }
     var mayChangeNativeConfiguration: Bool { !hasNativeConversationWork && !isSwitchingConversation }
+    var maySwitchBackendOrRuntime: Bool { !hasNativeConversationWork }
     @Published private(set) var isSwitchingConversation = false
     @Published private(set) var conversationGeneration = UUID() {
         didSet { manualPromptPreparation = nil }
@@ -340,7 +363,7 @@ final class PiRpcClient: ObservableObject {
     func beginManualPromptPreparation(id: String, origin: ConversationOrigin) -> Bool {
         guard acceptsConversationOrigin(origin) else { return false }
         manualPromptPreparation = (id, origin)
-        cancelCompanionIntro(); invalidateAnalysisTurn()
+        cancelCompanionIntro(); cancelVideoChapters(); invalidateAnalysisTurn()
         return true
     }
 
@@ -353,15 +376,27 @@ final class PiRpcClient: ObservableObject {
     private var proactivePreparation = PreparationLifecycle()
     var proactiveNonce: String? { proactivePreparation.nonce }
     private var proactiveDeadlineTask: Task<Void, Never>?
+    private var videoChaptersRequests: [String: [String: Any]] = [:]
+    private var videoChaptersPreparation = PreparationLifecycle()
+    var videoChaptersNonce: String? { videoChaptersPreparation.nonce }
+    private var videoChaptersDeadlineTask: Task<Void, Never>?
+    private var translationRequests: [String: [String: Any]] = [:]
+    private var translationContinuations: [String: CheckedContinuation<TranslationBatchResult, Error>] = [:]
+    private var translationDeadlineTasks: [String: Task<Void, Never>] = [:]
+    var onPreparedVideoChapters: ((_ chapters: [[String: Any]], _ timelineSummary: String?, _ model: String?, _ documentID: String, _ scope: String) -> Void)?
+    var onVideoChaptersFailed: ((_ scope: String, _ documentID: String, _ code: String) -> Void)?
+    var onVideoChaptersReadinessChanged: (() -> Void)?
     var onProactiveStatus: ((String) -> Void)?
     var onProactiveReadinessChanged: (() -> Void)?
     var onProactivePageChanged: ((String) -> Bool)?
     var onProactiveCommitted: ((String) -> Void)?
+    var onProactiveCancelled: ((_ scope: String, _ url: String) -> Void)?
+    var onProactiveFailed: ((_ scope: String, _ url: String, _ code: String) -> Void)?
     var onPreparedVideoPrompts: (([String: Any], String) -> Void)?
     var onPreparedPageHighlights: ((String, [[String: String]], String) -> Void)?
     var onPreparedSuggestedActions: ((String, [[String: Any]], String) -> Void)?
     private var requestedScope = "standalone"
-    private var nativeScopeBound = false
+    private(set) var nativeScopeBound = false
     private var scopeTaskNonce = UUID()
     private var scopeAcknowledgement: String?
     private var scopeAcknowledgementFile: String?
@@ -430,7 +465,7 @@ final class PiRpcClient: ObservableObject {
             self.nativeIdleTask = nil; self.nativeIdleCheckPending = false
             self.nativeIdleUnconfirmed = !confirmed
             if !confirmed {
-                self.conversationError = "无法确认上一会话的运行状态，未自动切换；可在设置中重启连接。"
+                self.conversationError = L10n.t("无法确认上一会话的运行状态，未自动切换；可在设置中重启连接。", "Unable to confirm previous session state; auto-switch skipped. Restart backend in Settings.", self.preferences.resolvedLanguage)
                 return
             }
             self.reconcileRequestedConversationWhenIdle()
@@ -452,6 +487,37 @@ final class PiRpcClient: ObservableObject {
     private var runningEphemeralSession: Bool?
     var archiveIsEphemeral: Bool { runningEphemeralSession ?? ephemeralSession }
     var hasActiveUserConversation: Bool { transcript.entries.contains { $0.role == .user } }
+
+    func shouldSuppressProactiveIntro(forURL pageURL: String?, allowReloadRefresh: Bool = false) -> Bool {
+        guard let pageURL, !pageURL.isEmpty else { return hasActiveUserConversation }
+        if allowReloadRefresh { return false }
+        if transcript.hasPreparedIntro(forURL: pageURL) { return true }
+        return transcript.entries.contains { entry in
+            guard entry.role == .user else { return false }
+            let urlAttachments = entry.attachments.filter { !$0.detail.isEmpty }
+            if urlAttachments.isEmpty {
+                return true
+            }
+            return urlAttachments.contains { CompanionPrivacy.sameDocumentURL($0.detail, pageURL) }
+        }
+    }
+
+    func applyA2UIBridgeOperation(_ args: [String: Any], scope: String) -> [String: Any] {
+        do {
+            let summary = try a2uiStore.apply(rawPayload: args, scope: scope)
+            return ["ok": true, "data": summary.toBridgeDictionary()]
+        } catch {
+            return ["ok": false, "error": error.localizedDescription]
+        }
+    }
+
+    func updateA2UIDataValue(surfaceId: String, path: String, value: A2UIValue) {
+        a2uiStore.updateDataValue(scope: displayedConversationScope, surfaceId: surfaceId, path: path, value: value)
+    }
+
+    func dismissA2UISurface(surfaceId: String) {
+        a2uiStore.dismiss(scope: displayedConversationScope, surfaceId: surfaceId)
+    }
     @Published private(set) var capabilityError: String?
 
     @Published var workingDirectoryPath: String {
@@ -460,7 +526,7 @@ final class PiRpcClient: ObservableObject {
     @Published var ephemeralSession: Bool {
         didSet {
             preferences.piEphemeralSession = ephemeralSession
-            if oldValue != ephemeralSession { stop(); transcript.reset(); conversationPreview = nil }
+            if oldValue != ephemeralSession { stop(); transcript.reset(); a2uiStore.clearAll(); conversationPreview = nil }
         }
     }
     @Published var autoStartPi: Bool {
@@ -658,7 +724,7 @@ final class PiRpcClient: ObservableObject {
     }
 
     func setRuntimeSource(_ source: BackendRuntimeSource, for kind: AgentBackendKind) {
-        guard mayChangeNativeConfiguration else { return }
+        guard maySwitchBackendOrRuntime else { return }
         if kind == activeBackend && source != preferences.runtimeSource(for: kind) {
             stop()
         }
@@ -667,7 +733,7 @@ final class PiRpcClient: ObservableObject {
     }
 
     func setCustomBinaryPath(_ path: String?, for kind: AgentBackendKind) {
-        guard mayChangeNativeConfiguration else { return }
+        guard maySwitchBackendOrRuntime else { return }
         if kind == activeBackend {
             stop()
         }
@@ -677,7 +743,7 @@ final class PiRpcClient: ObservableObject {
     }
 
     func setConfigIsolation(_ isolation: BackendConfigIsolation, for kind: AgentBackendKind) {
-        guard mayChangeNativeConfiguration else { return }
+        guard maySwitchBackendOrRuntime else { return }
         if kind == activeBackend && isolation != preferences.configIsolation(for: kind) {
             stop()
         }
@@ -689,11 +755,17 @@ final class PiRpcClient: ObservableObject {
     }
 
     var currentDisplayModelName: String {
+        currentDisplayModelName(for: .zh)
+    }
+
+    func currentDisplayModelName(for language: ResolvedAppLanguage) -> String {
         guard let model = sessionState?.model else {
-            return connectionState == .ready ? "未选择模型" : "启动 \(activeBackend.shortName)"
+            return connectionState == .ready
+                ? L10n.t("未选择模型", "Select Model", language)
+                : L10n.t("启动 \(activeBackend.shortName)", "Start \(activeBackend.shortName)", language)
         }
         if model.provider == "unknown" && model.id == "unknown" {
-            return "未配置模型"
+            return L10n.t("未配置模型", "No Model", language)
         }
         return model.displayName
     }
@@ -727,17 +799,18 @@ final class PiRpcClient: ObservableObject {
             self.detectedPiPath = binaryPath
             guard let binaryPath else {
                 let source = self.preferences.runtimeSource(for: backend)
+                let lang = self.preferences.resolvedLanguage
                 let message: String
                 switch source {
                 case .managed:
-                    message = "\(backend.displayName) 的 SafaPi 托管隔离版尚未安装，请在设置中点击安装，或切回系统 CLI。"
+                    message = L10n.t("\(backend.displayName) 的 SafaPi 托管隔离版尚未安装，请在设置中点击安装，或切回系统 CLI。", "Managed runtime for \(backend.displayName) is not installed yet. Install it in Settings or switch to System CLI.", lang)
                 case .custom:
-                    message = "\(backend.displayName) 的手动指定路径无效或不可执行，请在设置中重新选择。"
+                    message = L10n.t("\(backend.displayName) 的手动指定路径无效或不可执行，请在设置中重新选择。", "Custom binary path for \(backend.displayName) is invalid or not executable.", lang)
                 case .system:
                     let installHint = backend.preset.managedInstall != nil
-                        ? "可在设置中切到“SafaPi 托管隔离安装”一键安装。"
-                        : "请先确认已安装并在 PATH 中。"
-                    message = "未检测到 \(backend.displayName) 可执行文件（\(backend.preset.candidateExecutables.joined(separator: " / "))），\(installHint)"
+                        ? L10n.t("可在设置中切到“SafaPi 托管隔离安装”一键安装。", "You can switch to SafaPi Managed install in Settings.", lang)
+                        : L10n.t("请先确认已安装并在 PATH 中。", "Verify it is installed and available on PATH.", lang)
+                    message = L10n.t("未检测到 \(backend.displayName) 可执行文件（\(backend.preset.candidateExecutables.joined(separator: " / "))），\(installHint)", "\(backend.displayName) executable not found (\(backend.preset.candidateExecutables.joined(separator: " / "))). \(installHint)", lang)
                 }
                 self.connectionState = .error(message)
                 throw PiClientError.commandFailed(message)
@@ -782,6 +855,7 @@ final class PiRpcClient: ObservableObject {
                 }
                 self.connectionState = .ready
                 self.onProactiveReadinessChanged?()
+                self.onVideoChaptersReadinessChanged?()
                 if backend.protocolType == .piRpc {
                     self.sendAnalysisControl(self.deepAnalysisEnabled ? "enable" : "disable")
                 }
@@ -825,6 +899,8 @@ final class PiRpcClient: ObservableObject {
               let decisionSource = Self.resourcePath("safari-decision-provider.ts"),
               let learningSource = Self.resourcePath("safari-learning.mjs"),
               let learningIntentSource = Self.resourcePath("safari-video-learning.mjs"),
+              let videoChaptersSource = Self.resourcePath("safari-video-chapters.mjs"),
+              let translateSource = Self.resourcePath("safari-translate.mjs"),
               let sitePromptsSource = Self.resourcePath("safari-site-prompts.mjs"),
               let searchSource = Self.resourcePath("safari-public-search.mjs"),
               let originalSearchSource = Self.resourcePath("safari-original-search.mjs"),
@@ -838,6 +914,8 @@ final class PiRpcClient: ObservableObject {
         let decisionData = try Data(contentsOf: URL(fileURLWithPath: decisionSource))
         let learningData = try Data(contentsOf: URL(fileURLWithPath: learningSource))
         let learningIntentData = try Data(contentsOf: URL(fileURLWithPath: learningIntentSource))
+        let videoChaptersData = try Data(contentsOf: URL(fileURLWithPath: videoChaptersSource))
+        let translateData = try Data(contentsOf: URL(fileURLWithPath: translateSource))
         let sitePromptsData = try Data(contentsOf: URL(fileURLWithPath: sitePromptsSource))
         let searchData = try Data(contentsOf: URL(fileURLWithPath: searchSource))
         let originalSearchData = try Data(contentsOf: URL(fileURLWithPath: originalSearchSource))
@@ -866,6 +944,8 @@ final class PiRpcClient: ObservableObject {
             ("safari-original-search.mjs", originalSearchSource, originalSearchData),
             ("safari-learning.mjs", learningSource, learningData),
             ("safari-video-learning.mjs", learningIntentSource, learningIntentData),
+            ("safari-video-chapters.mjs", videoChaptersSource, videoChaptersData),
+            ("safari-translate.mjs", translateSource, translateData),
             ("safari-site-prompts.mjs", sitePromptsSource, sitePromptsData),
             ("safari-decision-provider.ts", decisionSource, decisionData)
         ]
@@ -886,7 +966,11 @@ final class PiRpcClient: ObservableObject {
             providerArguments += ["--provider-extension", runtime.appendingPathComponent("safari-hkrc-provider.ts").path]
         }
         let profile = try JSONDecoder().decode(SafariRuntimeProfile.self, from: Data(contentsOf: URL(fileURLWithPath: profilePath)))
-        let prompt = try String(contentsOfFile: promptPath, encoding: .utf8)
+        let rawPrompt = try String(contentsOfFile: promptPath, encoding: .utf8)
+        let lang = self.preferences.resolvedLanguage
+        let prompt = lang == .en
+            ? rawPrompt + "\n\n## Response Language\nThe SafaPi interface language is currently set to English. Respond in clear, natural English by default unless the user explicitly writes in or requests another language. Keep all headings, tool summaries, draft confirmation checklists, and A2UI card labels in English."
+            : rawPrompt
         let sessions = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/SafariPi/sessions")
         try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let pid = try processTransport.start(
@@ -906,22 +990,25 @@ final class PiRpcClient: ObservableObject {
             guard self.sessionState?.model?.provider == appModel.provider,
                   self.sessionState?.model?.id == appModel.id,
                   self.sessionState?.thinkingLevel == appModel.thinkingLevel else {
-                throw PiClientError.commandFailed("SafaPi 未能确认所选模型与思考档位；未静默切换。")
+                throw PiClientError.commandFailed(L10n.t("SafaPi 未能确认所选模型与思考档位；未静默切换。", "SafaPi could not confirm the selected model and thinking level.", lang))
             }
             self.preferences.setModelChoice(appModel, for: .pi)
         }
     }
 
     private func launchAcpBackend(processTransport: PiProcessTransport, backend: AgentBackendKind, binaryPath: String) async throws {
+        let lang = self.preferences.resolvedLanguage
         guard let promptPath = Self.resourcePath("safari-system-prompt.md"),
               let acpRuntimeSource = Self.resourcePath("safari-acp-runtime.mjs"),
               let mcpServerSource = Self.resourcePath("safari-mcp-server.mjs"),
               let toolDefsSource = Self.resourcePath("safari-tool-defs.mjs"),
               let sitePromptsSource = Self.resourcePath("safari-site-prompts.mjs"),
               let learningIntentSource = Self.resourcePath("safari-video-learning.mjs"),
+              let videoChaptersSource = Self.resourcePath("safari-video-chapters.mjs"),
+              let translateSource = Self.resourcePath("safari-translate.mjs"),
               let searchSource = Self.resourcePath("safari-public-search.mjs"),
               let originalSearchSource = Self.resourcePath("safari-original-search.mjs") else {
-            throw PiClientError.commandFailed("缺少 Safari ACP 运行时资源，请重新构建 App")
+            throw PiClientError.commandFailed(L10n.t("缺少 Safari ACP 运行时资源，请重新构建 App", "Missing Safari ACP runtime resources; rebuild the app", lang))
         }
         let resourcePairs: [(String, String)] = [
             ("safari-acp-runtime.mjs", acpRuntimeSource),
@@ -929,6 +1016,8 @@ final class PiRpcClient: ObservableObject {
             ("safari-tool-defs.mjs", toolDefsSource),
             ("safari-site-prompts.mjs", sitePromptsSource),
             ("safari-video-learning.mjs", learningIntentSource),
+            ("safari-video-chapters.mjs", videoChaptersSource),
+            ("safari-translate.mjs", translateSource),
             ("safari-public-search.mjs", searchSource),
             ("safari-original-search.mjs", originalSearchSource)
         ]
@@ -937,9 +1026,12 @@ final class PiRpcClient: ObservableObject {
         }
         let runtime = try stageRuntimeFiles(stagedInput)
         guard let appModel = self.preferences.modelChoice(for: backend) else {
-            throw PiClientError.commandFailed("SafaPi 的模型设置无法读取，请在模型菜单重新选择。")
+            throw PiClientError.commandFailed(L10n.t("SafaPi 的模型设置无法读取，请在模型菜单重新选择。", "SafaPi model settings could not be read; pick a model from the menu.", lang))
         }
-        let prompt = try String(contentsOfFile: promptPath, encoding: .utf8)
+        let rawPrompt = try String(contentsOfFile: promptPath, encoding: .utf8)
+        let prompt = lang == .en
+            ? rawPrompt + "\n\n## Response Language\nThe SafaPi interface language is currently set to English. Respond in clear, natural English by default unless the user explicitly writes in or requests another language. Keep all headings, tool summaries, draft confirmation checklists, and A2UI card labels in English."
+            : rawPrompt
         let acpArgsData = try JSONSerialization.data(withJSONObject: backend.preset.acpArguments)
         let acpArgsJSON = String(data: acpArgsData, encoding: .utf8) ?? "[]"
         let sessions = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/SafariPi/sessions")
@@ -952,6 +1044,7 @@ final class PiRpcClient: ObservableObject {
             "--provider-id", appModel.provider,
             "--app-model", appModel.id,
             "--app-thinking", appModel.thinkingLevel,
+            "--ui-language", lang.rawValue,
             "--system-prompt", prompt,
             "--session-dir", sessions.path,
             "--mcp-server", stagedMcp.path
@@ -1002,9 +1095,9 @@ final class PiRpcClient: ObservableObject {
                     sessionFile: boundSessionFile,
                     context: currentConversationContext?(conversationScope)
                 )
-            } catch { transcript.appendNotice("聊天档案保存失败，原始会话仍保留。", severity: .error) }
+            } catch { transcript.appendNotice(L10n.t("聊天档案保存失败，原始会话仍保留。", "Failed to save chat archive; existing session kept.", self.preferences.resolvedLanguage), severity: .error) }
         }
-        cancelCompanionIntro(); proactiveRequests.removeAll(); invalidateAnalysisTurn(); originalSearchResults.removeAll()
+        cancelCompanionIntro(); cancelVideoChapters(); cancelAllTranslationBatches(); proactiveRequests.removeAll(); videoChaptersRequests.removeAll(); invalidateAnalysisTurn(); originalSearchResults.removeAll()
         nativeScopeBound = false; boundSessionFile = nil; isSwitchingConversation = true
         conversations.clearTransient()
         if archiveIsEphemeral { conversationPreview = nil }
@@ -1034,7 +1127,7 @@ final class PiRpcClient: ObservableObject {
         do {
             try await startIfNeeded()
         } catch {
-            transcript.appendNotice("重启 Pi 失败：\(error.localizedDescription)", severity: .error)
+            transcript.appendNotice(L10n.t("重启 Pi 失败：\(error.localizedDescription)", "Restart failed: \(error.localizedDescription)", self.preferences.resolvedLanguage), severity: .error)
         }
     }
 
@@ -1059,6 +1152,7 @@ final class PiRpcClient: ObservableObject {
         let retirement = UUID()
         if affectsActive { nativeRetirementLeases.insert(retirement) }
         defer { nativeRetirementLeases.remove(retirement); reconcileRequestedConversationWhenIdle() }
+        let lang = self.preferences.resolvedLanguage
         if affectsActive {
             deletedScopes.insert(id)
             if needsStop {
@@ -1066,18 +1160,20 @@ final class PiRpcClient: ObservableObject {
                 guard let target, await abortCurrentRun(target: target), !Task.isCancelled,
                       acceptsNativeStopTarget(target), archiveIsEphemeral == ephemeral else {
                     deletedScopes.remove(id)
-                    conversationError = "未确认原会话已停止，暂未删除记录。"
+                    conversationError = L10n.t("上一页还没完全停止，暂时没删除记录。", "Previous page is still stopping; conversation not deleted.", lang)
                     return false
                 }
             }
             cancelCompanionIntro()
+            cancelVideoChapters()
             invalidateAnalysisTurn()
         }
         do {
             try conversations.deleteConversation(key: id, ephemeral: ephemeral)
+            a2uiStore.clear(scope: id)
         } catch {
             deletedScopes.remove(id)
-            conversationError = "删除会话失败：\(error.localizedDescription)"
+            conversationError = L10n.t("删除会话失败：\(error.localizedDescription)", "Delete failed: \(error.localizedDescription)", lang)
             return false
         }
         if requestedScope == id || displayedConversationScope == id {
@@ -1086,7 +1182,7 @@ final class PiRpcClient: ObservableObject {
                 // Only the workspace/UI may choose a replacement; never invent an uncoordinated C.
                 conversationPreview = ConversationPreview(scope: id, transcript: .init())
                 isSwitchingConversation = true
-                conversationError = "此会话已删除，请选择其他会话或新建对话。"
+                conversationError = L10n.t("此会话已删除，请选择其他会话或新建对话。", "Conversation deleted. Select another or start a new chat.", lang)
             }
         } else {
             // Deleting background native A must not replace the user's selected B.
@@ -1097,9 +1193,10 @@ final class PiRpcClient: ObservableObject {
 
     var onConversationActivated: (() -> Void)?
     func requestConversation(_ scope: String) {
+        let lang = self.preferences.resolvedLanguage
         if scope != conversationScope {
             if hasNativeConversationWork { nativeBrowserToolsRevoked = true }
-            cancelCompanionIntro(); invalidateAnalysisTurn()
+            cancelCompanionIntro(); cancelVideoChapters(); invalidateAnalysisTurn()
         }
         requestedScope = scope
         conversationError = nil
@@ -1107,7 +1204,7 @@ final class PiRpcClient: ObservableObject {
         conversationGeneration = UUID(); isSwitchingConversation = true
         if deletedScopes.contains(scope) {
             conversationPreview = ConversationPreview(scope: scope, transcript: .init())
-            conversationError = "此会话已删除，请选择其他会话或新建对话。"
+            conversationError = L10n.t("此会话已删除，请选择其他会话或新建对话。", "Conversation deleted. Select another or start a new chat.", lang)
             return
         }
         // Visible history/draft switches before any process startup, abort, page read or scope ACK.
@@ -1117,11 +1214,11 @@ final class PiRpcClient: ObservableObject {
             conversationPreview = ConversationPreview(scope: scope, transcript: visible)
         } catch {
             var unavailable = PiChatTranscript()
-            unavailable.appendNotice("这份历史暂时无法读取，未用空会话替换原档案。", severity: .error)
+            unavailable.appendNotice(L10n.t("这份历史暂时无法读取，未用空会话替换原档案。", "Unable to load this conversation; existing archive kept.", lang), severity: .error)
             conversationPreview = ConversationPreview(scope: scope, transcript: unavailable)
         }
         guard !nativeReplacementUncertain else {
-            conversationError = "运行时会话绑定未确认，未继续发送；请在设置中重启连接。"
+            conversationError = L10n.t("运行时会话绑定未确认，未继续发送；请在设置中重启连接。", "Session binding unconfirmed; restart connection in Settings.", lang)
             return
         }
         if nativeScopeBound && scope == conversationScope && scopeTask == nil {
@@ -1178,7 +1275,7 @@ final class PiRpcClient: ObservableObject {
                     if replacementDispatched {
                         self.nativeScopeBound = false; self.nativeBindingGeneration = UUID(); self.nativeReplacementUncertain = true
                     }
-                    self.conversationError = "暂时无法确认会话绑定，请在设置中重启连接。"
+                    self.conversationError = L10n.t("暂时无法确认会话绑定，请在设置中重启连接。", "Unable to confirm session binding; restart connection in Settings.", self.preferences.resolvedLanguage)
                 }
             }
         }
@@ -1225,22 +1322,23 @@ final class PiRpcClient: ObservableObject {
               result["provider"] as? String == "openai-hkrc", result["model"] as? String == "gpt-6.2-sol",
               let phase = result["status"] as? String,
               ["running", "ready", "failed", "cancelled", "timed_out", "unavailable", "budget_exhausted"].contains(phase) else { return }
+        let lang = self.preferences.resolvedLanguage
         analysisPhase = phase
         if phase == "running" {
-            analysisActiveNonce = nonce; analysisStatus = "独立分析：GPT-6.2 Sol（high）"
+            analysisActiveNonce = nonce; analysisStatus = L10n.t("独立分析：GPT-6.2 Sol（high）", "Deep analysis: GPT-6.2 Sol (high)", lang)
         } else {
             analysisBindings.removeValue(forKey: nonce)
             if analysisActiveNonce == nonce { analysisActiveNonce = nil }
-            let usage = (result["tokens"] as? NSNumber).flatMap { $0.doubleValue.isFinite && $0.doubleValue >= 0 ? "\($0.intValue) tokens" : nil } ?? "用量未返回"
+            let usage = (result["tokens"] as? NSNumber).flatMap { $0.doubleValue.isFinite && $0.doubleValue >= 0 ? "\($0.intValue) tokens" : nil } ?? L10n.t("用量未返回", "tokens unknown", lang)
             let label: String = switch phase {
-            case "ready": "已完成"
-            case "cancelled": "已取消"
-            case "timed_out": "已超时，本次不重试"
-            case "unavailable": "模型不可用，未切换其他模型"
-            case "budget_exhausted": "本轮次数已用完"
-            default: "本次未完成"
+            case "ready": L10n.t("已完成", "Complete", lang)
+            case "cancelled": L10n.t("已取消", "Cancelled", lang)
+            case "timed_out": L10n.t("已超时，本次不重试", "Timed out", lang)
+            case "unavailable": L10n.t("模型不可用，未切换其他模型", "Model unavailable", lang)
+            case "budget_exhausted": L10n.t("本轮次数已用完", "Turn budget exhausted", lang)
+            default: L10n.t("本次未完成", "Incomplete", lang)
             }
-            analysisStatus = "独立深度分析：" + label + "，" + usage
+            analysisStatus = L10n.t("独立深度分析：" + label + "，" + usage, "Deep analysis: \(label) (\(usage))", lang)
         }
     }
 
@@ -1276,42 +1374,66 @@ final class PiRpcClient: ObservableObject {
     }
     func frozenProactiveContext(_ nonce: String) -> [String: Any]? { proactiveRequests[nonce] }
     func proactiveWaitReason(scope: String) -> String? {
-        if connectionState != .ready { return "正在连接模型…" }
-        if !nativeScopeBound || isSwitchingConversation || conversationScope != scope { return "正在切换会话…" }
-        if manualPromptPreparation != nil { return "正在发送…" }
-        if transcript.isStreaming { return "等待当前回答完成…" }
-        if proactiveNonce != nil { return "正在生成页面摘要…" }
+        let lang = preferences.resolvedLanguage
+        if connectionState != .ready { return L10n.t("正在连接模型…", "Connecting backend…", lang) }
+        if !nativeScopeBound || isSwitchingConversation || conversationScope != scope { return L10n.t("正在同步本页对话…", "Syncing this page's chat…", lang) }
+        if manualPromptPreparation != nil { return L10n.t("正在发送…", "Sending…", lang) }
+        if transcript.isStreaming { return L10n.t("等待当前回答完成…", "Waiting for current reply…", lang) }
+        if proactiveNonce != nil { return L10n.t("正在生成页面摘要…", "Generating summary…", lang) }
         return nil
     }
-    func prepareCompanionIntro(scope: String) async {
+    func prepareCompanionIntro(scope: String, pageURL: String? = nil, allowReloadRefresh: Bool = false) async {
+        let lang = preferences.resolvedLanguage
+        let suppressed = shouldSuppressProactiveIntro(forURL: pageURL, allowReloadRefresh: allowReloadRefresh)
         guard connectionState == .ready, nativeScopeBound, !isSwitchingConversation, conversationScope == scope,
-              !hasActiveUserConversation,
+              !suppressed,
               manualPromptPreparation == nil, !transcript.isStreaming, proactiveNonce == nil, proactiveRequests.count < 64 else {
-            onProactiveStatus?(hasActiveUserConversation ? "" : (proactiveWaitReason(scope: scope) ?? ""))
+            onProactiveStatus?(suppressed ? "" : (proactiveWaitReason(scope: scope) ?? ""))
             return
         }
         let nonce = UUID().uuidString
         guard proactivePreparation.begin(nonce) else { return }
         proactiveRequests[nonce] = ["scope": scope, "_hostGeneration": conversationGeneration.uuidString,
-                                    "_hostSessionFile": boundSessionFile ?? "", "_hostEphemeral": archiveIsEphemeral]
-        onProactiveStatus?("正在生成页面摘要…")
+                                    "_hostSessionFile": boundSessionFile ?? "", "_hostEphemeral": archiveIsEphemeral,
+                                    "_isReloadRefresh": allowReloadRefresh]
+        onProactiveStatus?(allowReloadRefresh
+            ? L10n.t("检测到页面刷新，正在重新整理导读…", "Page refreshed; updating overview…", lang)
+            : L10n.t("正在生成页面导读…", "Preparing page overview…", lang))
         proactiveDeadlineTask?.cancel()
         proactiveDeadlineTask = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for: .seconds(45)) } catch { return }
-            guard let self, self.proactivePreparation.expire(nonce) else { return }
-            self.onProactiveStatus?("摘要生成超时，可直接提问。")
+            do { try await Task.sleep(for: .seconds(65)) } catch { return }
+            guard let self else { return }
+            let frozen = self.proactiveRequests[nonce]
+            guard self.proactivePreparation.expire(nonce) else { return }
+            self.onProactiveStatus?(L10n.t("导读生成超时，点“重新读取”重试或直接提问。", "Overview timed out; click Retry or ask directly.", lang))
+            self.onProactiveFailed?(
+                (frozen?["scope"] as? String) ?? scope,
+                (frozen?["url"] as? String) ?? (pageURL ?? ""),
+                "timeout"
+            )
             self.sendIntroCancellation(nonce: nonce)
         }
         do {
             let id = nextRequestID()
-            let response = try await sendCommand(id: id, payload: PiRpcEncoder.prompt(id: id, message: "/safapi-intro prepare " + nonce), timeoutSeconds: 40)
-            if !response.success { finishIntro(nonce, as: .failed, message: "摘要未启动，可直接提问。") }
+            let response = try await sendCommand(id: id, payload: PiRpcEncoder.prompt(id: id, message: "/safapi-intro prepare " + nonce), timeoutSeconds: 55)
+            if !response.success {
+                finishIntro(nonce, as: .failed, message: L10n.t("导读未启动，可直接提问。", "Overview did not start; ask directly.", lang))
+                onProactiveFailed?(scope, pageURL ?? "", "start_failed")
+            }
             // A command ACK is not a completed preparation. Await the terminal notification/deadline.
-        } catch { finishIntro(nonce, as: .failed, message: "摘要请求中断，可直接提问。"); sendIntroCancellation(nonce: nonce) }
+        } catch {
+            finishIntro(nonce, as: .failed, message: L10n.t("导读请求中断，可直接提问。", "Overview interrupted; ask directly.", lang))
+            onProactiveFailed?(scope, pageURL ?? "", "request_error")
+            sendIntroCancellation(nonce: nonce)
+        }
     }
     func cancelCompanionIntro() {
         guard let nonce = proactiveNonce else { return }
-        finishIntro(nonce, as: .cancelled, message: "已取消摘要。")
+        let frozen = proactiveRequests[nonce]
+        finishIntro(nonce, as: .cancelled, message: "")
+        if let scope = frozen?["scope"] as? String, let url = frozen?["url"] as? String {
+            onProactiveCancelled?(scope, url)
+        }
         sendIntroCancellation(nonce: nonce)
     }
     private func finishIntro(_ nonce: String, as phase: PreparationLifecycle.Phase, message: String) {
@@ -1329,39 +1451,50 @@ final class PiRpcClient: ObservableObject {
         }
     }
     private func receivePreparedIntro(_ result: [String: Any]) {
+        let lang = preferences.resolvedLanguage
         guard let nonce = result["nonce"] as? String, let frozen = proactiveRequests.removeValue(forKey: nonce) else { return }
         let wasCurrent = proactiveNonce == nonce
         guard result["committed"] as? Bool == true else {
             let cancelled = result["status"] as? String == "cancelled"
             let code = result["errorCode"] as? String ?? ""
-            if wasCurrent, (code == "context" || code == "verify"),
-               let scope = (result["scope"] as? String) ?? (frozen["scope"] as? String) {
-                finishIntro(nonce, as: .failed, message: "页面已更新，正在刷新摘要…")
+            let scope = (result["scope"] as? String) ?? (frozen["scope"] as? String) ?? ""
+            let url = (result["url"] as? String) ?? (frozen["url"] as? String) ?? ""
+            if wasCurrent, (code == "context" || code == "verify"), !scope.isEmpty {
+                finishIntro(nonce, as: .failed, message: L10n.t("页面已更新，正在刷新导读…", "Page updated; refreshing overview…", lang))
                 if onProactivePageChanged?(scope) == true {
                     return
                 }
             }
+            if cancelled || code == "cancelled" || code == "setup" {
+                finishIntro(nonce, as: .cancelled, message: "")
+                if !scope.isEmpty && !url.isEmpty {
+                    onProactiveCancelled?(scope, url)
+                }
+                return
+            }
             let message: String
             switch code {
-            case "model_selection": message = "视频摘要模型不可用。"
-            case "cancelled": message = "已取消摘要。"
-            case "context", "verify": message = "页面持续变化，可点“重新读取”刷新。"
-            case "model": message = "模型响应异常，摘要未完成。"
-            case "format": message = "返回格式异常，摘要未完成。"
-            case "setup": message = "会话正忙，已跳过自动摘要。"
-            default: message = cancelled ? "已取消摘要。" : "摘要未完成，可直接提问。"
+            case "model_selection": message = L10n.t("视频导读模型暂不可用，可点“重新读取”重试。", "Video overview model unavailable; click Retry.", lang)
+            case "context", "verify": message = L10n.t("页面仍在变化，可点“重新读取”生成导读。", "Page kept changing; click Retry for overview.", lang)
+            case "model": message = L10n.t("模型未返回有效导读，可点“重新读取”重试。", "Model response incomplete; click Retry.", lang)
+            case "format": message = L10n.t("返回格式异常，可点“重新读取”重试。", "Malformed response; click Retry.", lang)
+            default: message = L10n.t("导读暂未生成，可直接提问或点“重新读取”。", "Overview incomplete; ask directly or click Retry.", lang)
             }
-            finishIntro(nonce, as: cancelled ? .cancelled : .failed, message: message)
+            finishIntro(nonce, as: .failed, message: message)
+            onProactiveFailed?(scope, url, code)
             return
         }
         guard let scope = result["scope"] as? String,
               frozen["scope"] as? String == scope, frozen["documentId"] as? String == result["documentId"] as? String,
               CompanionPrivacy.sameDocumentURL(frozen["url"] as? String ?? "", result["url"] as? String ?? ""),
               let text = result["intro"] as? String, !text.isEmpty, text.count <= 800 else {
-            finishIntro(nonce, as: .failed, message: "页面已切换，已忽略旧摘要。"); return
+            finishIntro(nonce, as: .failed, message: L10n.t("页面已切换，已忽略旧导读。", "Tab changed; ignored stale overview.", lang)); return
         }
+        let isReload = (frozen["_isReloadRefresh"] as? Bool) == true
         if wasCurrent {
-            finishIntro(nonce, as: .ready, message: "已生成页面摘要。")
+            finishIntro(nonce, as: .ready, message: isReload
+                ? L10n.t("✨ 页面已刷新，已重新整理导读。", "✨ Page refreshed; updated overview ready.", lang)
+                : L10n.t("✨ 已为你整理导读。", "✨ Page overview ready.", lang))
             onProactiveCommitted?(scope)
         }
         let model = result["model"] as? String ?? "SafaPi"
@@ -1371,7 +1504,14 @@ final class PiRpcClient: ObservableObject {
             nativeTabGroup: currentConversationContext?(scope)?.nativeTabGroup
         )
         if wasCurrent && scope == conversationScope && frozen["_hostGeneration"] as? String == conversationGeneration.uuidString {
-            transcript.appendPreparedAssistant(text: text, model: model, id: nonce, sourceTitle: result["title"] as? String ?? "", sourceURL: result["url"] as? String ?? "")
+            transcript.upsertPreparedAssistant(
+                text: text,
+                model: model,
+                id: nonce,
+                sourceTitle: result["title"] as? String ?? "",
+                sourceURL: result["url"] as? String ?? "",
+                replaceExistingForSameURL: isReload
+            )
             if nativeScopeBound && !deletedScopes.contains(scope) {
                 try? conversations.save(transcript, key: scope, ephemeral: archiveIsEphemeral, sessionFile: boundSessionFile, context: introHint)
             }
@@ -1379,7 +1519,14 @@ final class PiRpcClient: ObservableObject {
             do {
                 var saved = try conversations.load(key: scope, ephemeral: ephemeral)
                 guard (saved.sessionFile ?? "") == frozen["_hostSessionFile"] as? String else { return }
-                saved.transcript.appendPreparedAssistant(text: text, model: model, id: nonce, sourceTitle: result["title"] as? String ?? "", sourceURL: result["url"] as? String ?? "")
+                saved.transcript.upsertPreparedAssistant(
+                    text: text,
+                    model: model,
+                    id: nonce,
+                    sourceTitle: result["title"] as? String ?? "",
+                    sourceURL: result["url"] as? String ?? "",
+                    replaceExistingForSameURL: isReload
+                )
                 try conversations.save(saved.transcript, key: scope, ephemeral: ephemeral, sessionFile: saved.sessionFile, context: introHint)
             } catch { conversationError = "导读已在原对话保存，显示记录未能更新。请先保留原对话文件。" }
         }
@@ -1397,6 +1544,233 @@ final class PiRpcClient: ObservableObject {
             onPreparedSuggestedActions?(doc, rawActions, scope)
         }
         Task { @MainActor [weak self] in await self?.refreshStateOnly() }
+    }
+
+    func isIssuedVideoChaptersRequest(_ nonce: String, scope: String) -> Bool {
+        videoChaptersRequests[nonce]?["scope"] as? String == scope && videoChaptersNonce == nonce
+    }
+
+    @discardableResult
+    func prepareVideoChapters(scope: String, documentID: String, url: String) async -> Bool {
+        guard connectionState == .ready, nativeScopeBound, !isSwitchingConversation, conversationScope == scope,
+              manualPromptPreparation == nil, !transcript.isStreaming,
+              videoChaptersNonce == nil, videoChaptersRequests.count < 64 else { return false }
+        let nonce = UUID().uuidString
+        guard videoChaptersPreparation.begin(nonce) else { return false }
+        videoChaptersRequests[nonce] = ["scope": scope, "documentId": documentID, "url": url]
+        videoChaptersDeadlineTask?.cancel()
+        videoChaptersDeadlineTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(60)) } catch { return }
+            guard let self else { return }
+            guard self.videoChaptersPreparation.expire(nonce) else { return }
+            self.videoChaptersRequests.removeValue(forKey: nonce)
+            self.onVideoChaptersFailed?(scope, documentID, "timeout")
+            self.sendVideoChaptersCancellation(nonce: nonce)
+        }
+        do {
+            let id = nextRequestID()
+            let response = try await sendCommand(
+                id: id,
+                payload: PiRpcEncoder.prompt(id: id, message: "/safapi-video-chapters prepare " + nonce),
+                timeoutSeconds: 55
+            )
+            if !response.success {
+                videoChaptersRequests.removeValue(forKey: nonce)
+                finishVideoChapters(nonce, as: .failed)
+                onVideoChaptersFailed?(scope, documentID, "start_failed")
+            }
+        } catch {
+            videoChaptersRequests.removeValue(forKey: nonce)
+            finishVideoChapters(nonce, as: .failed)
+            onVideoChaptersFailed?(scope, documentID, "request_error")
+            sendVideoChaptersCancellation(nonce: nonce)
+        }
+        return true
+    }
+
+    func cancelVideoChapters() {
+        guard let nonce = videoChaptersNonce else { return }
+        videoChaptersRequests.removeValue(forKey: nonce)
+        finishVideoChapters(nonce, as: .cancelled)
+        sendVideoChaptersCancellation(nonce: nonce)
+    }
+
+    private func finishVideoChapters(_ nonce: String, as phase: PreparationLifecycle.Phase) {
+        guard videoChaptersPreparation.finish(nonce, as: phase) else { return }
+        videoChaptersDeadlineTask?.cancel()
+        videoChaptersDeadlineTask = nil
+    }
+
+    private func sendVideoChaptersCancellation(nonce: String) {
+        guard transport != nil else { return }
+        let generation = startTaskNonce
+        Task { @MainActor [weak self] in
+            guard let self, self.startTaskNonce == generation else { return }
+            let id = self.nextRequestID()
+            _ = try? await self.sendCommand(id: id, payload: PiRpcEncoder.prompt(id: id, message: "/safapi-video-chapters cancel " + nonce))
+        }
+    }
+
+    private func receiveVideoChapters(_ result: [String: Any]) {
+        guard let nonce = result["nonce"] as? String,
+              let frozen = videoChaptersRequests.removeValue(forKey: nonce) else { return }
+        let wasCurrent = videoChaptersNonce == nonce
+        let status = result["status"] as? String ?? "error"
+        let scope = (result["scope"] as? String) ?? (frozen["scope"] as? String) ?? ""
+        let doc = (result["documentId"] as? String) ?? (frozen["documentId"] as? String) ?? ""
+        guard status == "ok",
+              frozen["scope"] as? String == scope,
+              frozen["documentId"] as? String == doc,
+              let chapters = result["chapters"] as? [[String: Any]], !chapters.isEmpty else {
+            let code = result["errorCode"] as? String ?? "error"
+            finishVideoChapters(nonce, as: status == "cancelled" ? .cancelled : .failed)
+            if wasCurrent, status != "cancelled" {
+                onVideoChaptersFailed?(scope, doc, code)
+            }
+            onVideoChaptersReadinessChanged?()
+            return
+        }
+        finishVideoChapters(nonce, as: .ready)
+        if wasCurrent {
+            let timelineSummary = (result["timelineSummary"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedSummary = (timelineSummary?.isEmpty == false) ? timelineSummary : nil
+            let modelName = (result["model"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedModel = (modelName?.isEmpty == false) ? modelName : nil
+            onPreparedVideoChapters?(chapters, resolvedSummary, resolvedModel, doc, scope)
+        }
+        onVideoChaptersReadinessChanged?()
+    }
+
+    func consumeTranslationBatchContext(nonce: String, scope: String) -> [String: Any]? {
+        guard translationContinuations[nonce] != nil,
+              let payload = translationRequests[nonce],
+              payload["scope"] as? String == scope else {
+            return nil
+        }
+        return payload
+    }
+
+    func requestTranslationBatch(scope: String, payload: [String: Any]) async throws -> TranslationBatchResult {
+        guard connectionState == .ready, nativeScopeBound, !isSwitchingConversation, conversationScope == scope else {
+            throw PiClientError.commandFailed("Backend is not ready for translation")
+        }
+        let nonce = UUID().uuidString
+        var enriched = payload
+        enriched["scope"] = scope
+        translationRequests[nonce] = enriched
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                translationContinuations[nonce] = continuation
+                let deadline = Task { @MainActor [weak self] in
+                    do { try await Task.sleep(for: .seconds(50)) } catch { return }
+                    guard let self else { return }
+                    if let pending = self.translationContinuations.removeValue(forKey: nonce) {
+                        self.translationRequests.removeValue(forKey: nonce)
+                        self.translationDeadlineTasks.removeValue(forKey: nonce)
+                        pending.resume(throwing: PiClientError.commandFailed("Translation batch timed out"))
+                        self.sendTranslationCancellation(nonce: nonce)
+                    }
+                }
+                translationDeadlineTasks[nonce] = deadline
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    do {
+                        let id = self.nextRequestID()
+                        let response = try await self.sendCommand(
+                            id: id,
+                            payload: PiRpcEncoder.prompt(id: id, message: "/safapi-translate batch " + nonce),
+                            timeoutSeconds: 50
+                        )
+                        if !response.success, let pending = self.translationContinuations.removeValue(forKey: nonce) {
+                            self.translationRequests.removeValue(forKey: nonce)
+                            self.translationDeadlineTasks.removeValue(forKey: nonce)?.cancel()
+                            pending.resume(throwing: PiClientError.commandFailed(response.error ?? "Translation command failed"))
+                        }
+                    } catch {
+                        if let pending = self.translationContinuations.removeValue(forKey: nonce) {
+                            self.translationRequests.removeValue(forKey: nonce)
+                            self.translationDeadlineTasks.removeValue(forKey: nonce)?.cancel()
+                            pending.resume(throwing: error)
+                        }
+                    }
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.cancelTranslationBatch(nonce: nonce)
+            }
+        }
+    }
+
+    func cancelTranslationBatch(nonce: String) {
+        translationDeadlineTasks.removeValue(forKey: nonce)?.cancel()
+        translationRequests.removeValue(forKey: nonce)
+        if let pending = translationContinuations.removeValue(forKey: nonce) {
+            pending.resume(throwing: CancellationError())
+        }
+        sendTranslationCancellation(nonce: nonce)
+    }
+
+    func cancelAllTranslationBatches() {
+        let nonces = Array(translationContinuations.keys)
+        for nonce in nonces {
+            translationDeadlineTasks.removeValue(forKey: nonce)?.cancel()
+            translationRequests.removeValue(forKey: nonce)
+            if let pending = translationContinuations.removeValue(forKey: nonce) {
+                pending.resume(throwing: CancellationError())
+            }
+        }
+        translationDeadlineTasks.removeAll()
+        translationRequests.removeAll()
+        if !nonces.isEmpty && transport != nil {
+            let generation = startTaskNonce
+            Task { @MainActor [weak self] in
+                guard let self, self.startTaskNonce == generation else { return }
+                let id = self.nextRequestID()
+                _ = try? await self.sendCommand(id: id, payload: PiRpcEncoder.prompt(id: id, message: "/safapi-translate cancel"))
+            }
+        }
+    }
+
+    private func sendTranslationCancellation(nonce: String) {
+        guard transport != nil else { return }
+        let generation = startTaskNonce
+        Task { @MainActor [weak self] in
+            guard let self, self.startTaskNonce == generation else { return }
+            let id = self.nextRequestID()
+            _ = try? await self.sendCommand(id: id, payload: PiRpcEncoder.prompt(id: id, message: "/safapi-translate cancel " + nonce))
+        }
+    }
+
+    private func receiveTranslationResult(_ result: [String: Any]) {
+        guard let nonce = result["nonce"] as? String else { return }
+        translationDeadlineTasks.removeValue(forKey: nonce)?.cancel()
+        let frozen = translationRequests.removeValue(forKey: nonce)
+        guard let continuation = translationContinuations.removeValue(forKey: nonce) else { return }
+
+        let status = result["status"] as? String ?? "error"
+        if status == "cancelled" {
+            continuation.resume(throwing: CancellationError())
+            return
+        }
+        guard status == "ok",
+              let rawItems = result["translations"] as? [[String: Any]],
+              (frozen?["scope"] as? String) == (result["scope"] as? String) else {
+            let code = result["errorCode"] as? String ?? "error"
+            continuation.resume(throwing: PiClientError.commandFailed("Translation failed (\(code))"))
+            return
+        }
+        var mapped: [String: String] = [:]
+        for item in rawItems {
+            if let id = item["id"] as? String, let text = item["text"] as? String {
+                mapped[id] = text
+            }
+        }
+        let modelName = (result["model"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        continuation.resume(returning: TranslationBatchResult(translations: mapped, modelName: modelName))
     }
     func refreshDecisionStatus() async { await decisionCommand("status") }
     func testDecisionConnection() async { await decisionCommand("test") }
@@ -1422,8 +1796,52 @@ final class PiRpcClient: ObservableObject {
 
     // MARK: - Chat & Session Operations
 
+    @discardableResult
+    func deliverPreloadedTimelineSummary(
+        userDisplayText: String,
+        summary: String,
+        model: String?,
+        sourceTitle: String,
+        sourceURL: String,
+        expectedOrigin: ConversationOrigin? = nil
+    ) -> Bool {
+        guard !Task.isCancelled, !isStoppingNativeConversation, !isSwitchingConversation else { return false }
+        if let expectedOrigin, !acceptsConversationOrigin(expectedOrigin) { return false }
+        guard !transcript.isStreaming else { return false }
+        let cleanUser = userDisplayText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanSummary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanUser.isEmpty, !cleanSummary.isEmpty else { return false }
+        cancelCompanionIntro()
+        let messageID = UUID().uuidString
+        let attachments: [ChatAttachmentSummary] = sourceURL.isEmpty ? [] : [
+            ChatAttachmentSummary(
+                id: messageID + "-tab",
+                label: sourceTitle.isEmpty ? sourceURL : sourceTitle,
+                detail: sourceURL,
+                kind: .tabLink
+            )
+        ]
+        let cleanModel = model?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedModel = (cleanModel?.isEmpty == false)
+            ? cleanModel!
+            : currentDisplayModelName(for: preferences.resolvedLanguage)
+        let now = Date()
+        transcript.appendLocalUserMessage(displayText: cleanUser, attachments: attachments, id: messageID, timestamp: now)
+        transcript.appendPreparedAssistant(
+            text: cleanSummary,
+            model: resolvedModel,
+            id: messageID + "-preloaded",
+            timestamp: now.addingTimeInterval(0.001),
+            sourceTitle: sourceTitle,
+            sourceURL: sourceURL
+        )
+        persistCurrentConversation(force: true)
+        return true
+    }
+
     func sendPrompt(
         userText: String,
+        displayText: String? = nil,
         attachments: [SafariContextAttachment],
         displayedAttachments: [SafariContextAttachment]? = nil,
         awarenessHeader: String? = nil,
@@ -1434,11 +1852,11 @@ final class PiRpcClient: ObservableObject {
     ) async -> Bool {
         guard !Task.isCancelled, !isStoppingNativeConversation else { return false }
         if let expectedOrigin, !acceptsConversationOrigin(expectedOrigin) { return false }
-        cancelCompanionIntro()
+        cancelCompanionIntro(); cancelVideoChapters()
         let trimmedText = userText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedText.isEmpty || !attachments.isEmpty else { return false }
         if let command = trimmedText.split(whereSeparator: { $0.isWhitespace }).first,
-           ["/safapi-scope", "/safapi-decision", "/safapi-intro", "/safapi-original-search", "/safapi-analysis", "/safari-pi-selftest"].contains(String(command)) {
+           ["/safapi-scope", "/safapi-decision", "/safapi-intro", "/safapi-video-chapters", "/safapi-translate", "/safapi-original-search", "/safapi-analysis", "/safari-pi-selftest"].contains(String(command)) {
             transcript.appendNotice("这项内部操作请通过对应设置或会话控件使用。", severity: .warning); return false
         }
         if expectedScope != nil && isSwitchingConversation { return false }
@@ -1455,13 +1873,16 @@ final class PiRpcClient: ObservableObject {
         guard !Task.isCancelled, !isSwitchingConversation, !isStoppingNativeConversation, nativeScopeBound, !deletedScopes.contains(conversationScope), requestedScope == conversationScope,
               expectedScope == nil || expectedScope == conversationScope,
               expectedOrigin == nil || expectedOrigin == captureConversationOrigin() else { return false }
-        let displayMessage = trimmedText.isEmpty ? "请结合附带的 Safari 上下文进行梳理或解答。" : trimmedText
+        let lang = self.preferences.resolvedLanguage
+        let modelInputMessage = trimmedText.isEmpty ? L10n.t("请结合附带的 Safari 上下文进行梳理或解答。", "Please explain or answer using the attached Safari context.", lang) : trimmedText
+        let customBubble = displayText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bubbleMessage = (customBubble?.isEmpty == false) ? customBubble! : modelInputMessage
         let composedMessage = SafariContextComposer.composePrompt(
-            userInput: displayMessage,
+            userInput: modelInputMessage,
             attachments: attachments,
             awarenessHeader: awarenessHeader
         )
-        let summaries = (displayedAttachments ?? attachments).map(\.summary)
+        let summaries = (displayedAttachments ?? attachments).map { $0.summary(for: lang) }
 
         // Do not assign a queued/steered Send to the still-running previous agent loop.
         let submissionOrigin = captureConversationOrigin()
@@ -1470,7 +1891,7 @@ final class PiRpcClient: ObservableObject {
         invalidateAnalysisTurn()
         let submissionNonce = manualSubmissionNonce
         let messageID = localMessageID ?? UUID().uuidString
-        transcript.appendLocalUserMessage(displayText: displayMessage, attachments: summaries, id: messageID)
+        transcript.appendLocalUserMessage(displayText: bubbleMessage, attachments: summaries, id: messageID)
         if localManualPromptIDs.insert(messageID).inserted { localManualPromptOrder.append(messageID) }
         if localManualPromptOrder.count > 2_048 { localManualPromptIDs.remove(localManualPromptOrder.removeFirst()) }
 
@@ -1507,7 +1928,7 @@ final class PiRpcClient: ObservableObject {
             if cancelledPromptDispatches.contains(reqId) { definiteNoRun = true; return false }
             if !response.success {
                 definiteNoRun = true
-                transcript.appendNotice("发送失败：\(response.error ?? "未知错误")", severity: .error)
+                transcript.appendNotice(L10n.t("发送失败：\(response.error ?? "未知错误")", "Send failed: \(response.error ?? "Unknown error")", lang), severity: .error)
             } else {
                 persistCurrentConversation()
                 if let data = response.dataJSON, let disposition = try? PiRpcParser.decodePromptDisposition(from: data) {
@@ -1523,7 +1944,7 @@ final class PiRpcClient: ObservableObject {
             guard acceptsNativeBinding(dispatchBinding) else { return false }
             if cancelledPromptDispatches.contains(reqId) { definiteNoRun = true; return false }
             nativeIdleUnconfirmed = true
-            transcript.appendNotice("发送确认失败：\(error.localizedDescription)。已发送的请求不会自动重发；可等待或手动停止。", severity: .error)
+            transcript.appendNotice(L10n.t("发送确认失败：\(error.localizedDescription)。已发送的请求不会自动重发；可等待或手动停止。", "Send acknowledgement failed: \(error.localizedDescription). Wait or stop manually.", lang), severity: .error)
             return false
         }
     }
@@ -1553,7 +1974,7 @@ final class PiRpcClient: ObservableObject {
                 reconcileRequestedConversationWhenIdle()
             }
         }
-        cancelCompanionIntro(); invalidateAnalysisTurn()
+        cancelCompanionIntro(); cancelVideoChapters(); invalidateAnalysisTurn()
         do {
             let clearId = nextRequestID()
             var cleared = false
@@ -1562,7 +1983,7 @@ final class PiRpcClient: ObservableObject {
                 cleared = clear.success
             } catch { /* Still attempt the one explicitly requested abort on this same target. */ }
             guard acceptsNativeStopTarget(target), nativeStopNonce == nonce else { return false }
-            if !cleared { transcript.appendNotice("排队问题清理未获得确认，仍尝试停止原生成。", severity: .warning) }
+            if !cleared { transcript.appendNotice(L10n.t("排队问题清理未获得确认，仍尝试停止原生成。", "Queue clear unconfirmed; still attempting to stop.", self.preferences.resolvedLanguage), severity: .warning) }
             let abortId = nextRequestID()
             let response = try await sendCommand(id: abortId, payload: try PiRpcEncoder.abort(id: abortId), expectedStopTarget: target)
             guard acceptsNativeStopTarget(target), nativeStopNonce == nonce else { return false }
@@ -1572,21 +1993,22 @@ final class PiRpcClient: ObservableObject {
                 acknowledged = cleared
                 verifyNativeIdleAndReconcile()
             } else {
-                transcript.appendNotice("停止请求未获得确认，未声称生成已停止。", severity: .warning)
+                transcript.appendNotice(L10n.t("停止请求未获得确认，未声称生成已停止。", "Stop request unconfirmed.", self.preferences.resolvedLanguage), severity: .warning)
             }
             return acknowledged
         } catch {
             guard acceptsNativeStopTarget(target), nativeStopNonce == nonce else { return false }
-            transcript.appendNotice("中止运行失败：\(error.localizedDescription)", severity: .warning)
+            transcript.appendNotice(L10n.t("中止运行失败：\(error.localizedDescription)", "Abort failed: \(error.localizedDescription)", self.preferences.resolvedLanguage), severity: .warning)
             return false
         }
     }
 
     func newSession() async {
         guard !hasNativeConversationWork, displayedConversationScope == conversationScope else { return }
-        conversationGeneration = UUID(); cancelCompanionIntro(); invalidateAnalysisTurn()
+        let lang = self.preferences.resolvedLanguage
+        conversationGeneration = UUID(); cancelCompanionIntro(); cancelVideoChapters(); invalidateAnalysisTurn()
         if connectionState == .stopped {
-            transcript.appendNotice("请先连接 Pi，再新建对话。", severity: .info); return
+            transcript.appendNotice(L10n.t("请先连接 Pi，再新建对话。", "Connect backend before starting a new chat.", lang), severity: .info); return
         }
         guard connectionState == .ready, nativeScopeBound, !isSwitchingConversation, scopeTask == nil else { return }
         let nonce = UUID(), originScope = conversationScope
@@ -1605,13 +2027,13 @@ final class PiRpcClient: ObservableObject {
                 let id = self.nextRequestID()
                 let response = try await self.sendCommand(id: id, payload: try PiRpcEncoder.newSession(id: id))
                 guard self.scopeTaskNonce == nonce, !Task.isCancelled else { return }
-                guard response.success else { throw PiClientError.commandFailed(response.error ?? "新建会话已取消") }
-                guard let data = response.dataJSON else { throw PiClientError.commandFailed("新建会话缺少确认") }
+                guard response.success else { throw PiClientError.commandFailed(response.error ?? L10n.t("新建会话已取消", "New chat cancelled", lang)) }
+                guard let data = response.dataJSON else { throw PiClientError.commandFailed(L10n.t("新建会话缺少确认", "New chat unconfirmed", lang)) }
                 let result = try PiRpcParser.decodeNewSessionResult(from: data)
                 if result.cancelled { return } // Runtime explicitly kept the old session; do not clear its visible history or bookmark.
                 // Hold the same scope fence across metadata refresh; no other scope job can change its bookmark.
                 self.resetNativeWork(); self.nativeScopeBound = false
-                self.transcript.reset(); self.pendingExtensionDialog = nil; self.extensionStatusText = nil
+                self.transcript.reset(); self.a2uiStore.clear(scope: originScope); self.pendingExtensionDialog = nil; self.extensionStatusText = nil
                 try await self.syncInitialSessionMetadata()
                 guard self.scopeTaskNonce == nonce, !Task.isCancelled else { return }
                 self.boundSessionFile = self.sessionState?.sessionFile
@@ -1619,8 +2041,8 @@ final class PiRpcClient: ObservableObject {
                 self.nativeScopeBound = true
             } catch {
                 if self.scopeTaskNonce == nonce, !Task.isCancelled {
-                    self.conversationError = "新建会话未完成，请重新连接。"
-                    self.transcript.appendNotice("新建会话未完成，原始会话文件仍保留。", severity: .error)
+                    self.conversationError = L10n.t("新建会话未完成，请重新连接。", "New chat failed; please reconnect.", lang)
+                    self.transcript.appendNotice(L10n.t("新建会话未完成，原始会话文件仍保留。", "New chat incomplete; previous session preserved.", lang), severity: .error)
                     // Do not automatically retry a failed native operation or bind an uncertain session.
                     self.scopeTaskNonce = UUID(); self.scopeTask = nil; self.nativeScopeBound = false; self.nativeReplacementUncertain = true
                 }
@@ -1631,12 +2053,13 @@ final class PiRpcClient: ObservableObject {
     }
 
     func selectBackend(_ kind: AgentBackendKind) async {
-        guard mayChangeNativeConfiguration else { return }
+        guard maySwitchBackendOrRuntime else { return }
         runtimeManager.refreshStatus()
         let detected = Self.detectAllBackends(paths: runtimePaths, preferences: preferences)
         detectedBackends = detected
         guard kind != activeBackend else { return }
         stop()
+        conversationError = nil
         preferences.backendKind = kind
         activeBackend = kind
         detectedPiPath = detected[kind]
@@ -1647,12 +2070,13 @@ final class PiRpcClient: ObservableObject {
         do {
             try await startIfNeeded()
         } catch {
-            transcript.appendNotice("切换后端失败：\(error.localizedDescription)", severity: .warning)
+            transcript.appendNotice(L10n.t("切换后端失败：\(error.localizedDescription)", "Failed to switch backend: \(error.localizedDescription)", preferences.resolvedLanguage), severity: .warning)
         }
     }
 
     func selectModel(_ model: PiModelInfo) async {
         guard mayChangeNativeConfiguration else { return }
+        let lang = preferences.resolvedLanguage
         do {
             try await startIfNeeded()
             let reqId = nextRequestID()
@@ -1662,18 +2086,19 @@ final class PiRpcClient: ObservableObject {
                 await refreshStateOnly()
                 await refreshThinkingLevelsOnly()
                 guard let actual = sessionState?.model, actual.qualifiedKey == model.qualifiedKey,
-                      let thinking = sessionState?.thinkingLevel else { throw PiClientError.commandFailed("模型切换未确认。") }
+                      let thinking = sessionState?.thinkingLevel else { throw PiClientError.commandFailed(L10n.t("模型切换未确认。", "Model switch unconfirmed.", lang)) }
                 preferences.setModelChoice(CompanionModelChoice(provider: actual.provider, id: actual.id, thinkingLevel: thinking), for: activeBackend)
             } else {
-                transcript.appendNotice("切换模型失败：\(response.error ?? "未知错误")", severity: .warning)
+                transcript.appendNotice(L10n.t("切换模型失败：\(response.error ?? "未知错误")", "Failed to switch model: \(response.error ?? "Unknown error")", lang), severity: .warning)
             }
         } catch {
-            transcript.appendNotice("切换模型失败：\(error.localizedDescription)", severity: .warning)
+            transcript.appendNotice(L10n.t("切换模型失败：\(error.localizedDescription)", "Failed to switch model: \(error.localizedDescription)", lang), severity: .warning)
         }
     }
 
     func selectThinkingLevel(_ level: String) async {
         guard mayChangeNativeConfiguration else { return }
+        let lang = preferences.resolvedLanguage
         do {
             try await startIfNeeded()
             let reqId = nextRequestID()
@@ -1681,13 +2106,13 @@ final class PiRpcClient: ObservableObject {
             let response = try await sendCommand(id: reqId, payload: cmd)
             if response.success {
                 await refreshStateOnly()
-                guard let actual = sessionState?.model, sessionState?.thinkingLevel == level else { throw PiClientError.commandFailed("思考档位切换未确认。") }
+                guard let actual = sessionState?.model, sessionState?.thinkingLevel == level else { throw PiClientError.commandFailed(L10n.t("思考档位切换未确认。", "Thinking level change unconfirmed.", lang)) }
                 preferences.setModelChoice(CompanionModelChoice(provider: actual.provider, id: actual.id, thinkingLevel: level), for: activeBackend)
             } else {
-                transcript.appendNotice("切换思考深度失败：\(response.error ?? "未知错误")", severity: .warning)
+                transcript.appendNotice(L10n.t("切换思考深度失败：\(response.error ?? "未知错误")", "Failed to change thinking level: \(response.error ?? "Unknown error")", lang), severity: .warning)
             }
         } catch {
-            transcript.appendNotice("切换思考深度失败：\(error.localizedDescription)", severity: .warning)
+            transcript.appendNotice(L10n.t("切换思考深度失败：\(error.localizedDescription)", "Failed to change thinking level: \(error.localizedDescription)", lang), severity: .warning)
         }
     }
 
@@ -1783,8 +2208,8 @@ final class PiRpcClient: ObservableObject {
         do {
             let payload = try PiRpcEncoder.prompt(id: id, message: "/safapi-capabilities")
             let response = try await sendCommand(id: id, payload: payload)
-            if !response.success { capabilityError = response.error ?? "能力目录查询失败" }
-        } catch { capabilityError = "能力目录查询失败：\(error.localizedDescription)" }
+            if !response.success { capabilityError = response.error ?? L10n.t("能力目录查询失败", "Failed to load capabilities", preferences.resolvedLanguage) }
+        } catch { capabilityError = L10n.t("能力目录查询失败：\(error.localizedDescription)", "Failed to load capabilities: \(error.localizedDescription)", preferences.resolvedLanguage) }
     }
 
     @discardableResult private func refreshStateOnly() async -> Bool {
@@ -1836,13 +2261,14 @@ final class PiRpcClient: ObservableObject {
     }
 
     private func handleRecord(_ record: PiRpcRecord) {
+        let lang = self.preferences.resolvedLanguage
         switch record {
         case .response(let response):
             if let reqId = response.id,
                let continuation = pendingRequests.removeValue(forKey: reqId) {
                 continuation.resume(returning: response)
             } else if !response.success, let err = response.error {
-                transcript.appendNotice("Pi 指令错误：\(err)", severity: .error)
+                transcript.appendNotice(L10n.t("Pi 指令错误：\(err)", "Command error: \(err)", lang), severity: .error)
             }
 
         case .thinkingLevelChanged(let level):
@@ -1865,20 +2291,21 @@ final class PiRpcClient: ObservableObject {
 
         case .agentStart:
             nativeRunAwaitingTerminal = true
-            transcript.apply(record)
+            transcript.apply(record, language: lang)
         case .agentSettled:
             nativeTerminalSequence &+= 1
             nativeRunAwaitingTerminal = false
-            transcript.apply(record)
+            transcript.apply(record, language: lang)
             persistCurrentConversation()
             verifyNativeIdleAndReconcile()
             Task { @MainActor [weak self] in
                 await self?.refreshSessionStats()
                 self?.onProactiveReadinessChanged?()
+                self?.onVideoChaptersReadinessChanged?()
             }
 
         default:
-            transcript.apply(record)
+            transcript.apply(record, language: lang)
         }
     }
 
@@ -1950,6 +2377,12 @@ final class PiRpcClient: ObservableObject {
             if let data = msg.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any], obj["protocol"] as? String == "safapi-intro/1" {
                 receivePreparedIntro(obj); return
             }
+            if let data = msg.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any], obj["protocol"] as? String == "safapi-video-chapters/1" {
+                receiveVideoChapters(obj); return
+            }
+            if let data = msg.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any], obj["protocol"] as? String == "safapi-translate/1" {
+                receiveTranslationResult(obj); return
+            }
             if let data = msg.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any], obj["protocol"] as? String == "safapi-decision/1" {
                 if let status = try? DecisionStatus.decode(data) { decisionStatus = status }
                 else { decisionError = "Decision 模块返回了无效状态" }
@@ -1993,6 +2426,7 @@ final class PiRpcClient: ObservableObject {
 
     private func handleUnexpectedExit(status: Int32) {
         resetNativeWork()
+        let lang = preferences.resolvedLanguage
         if nativeScopeBound && !archiveIsEphemeral && !deletedScopes.contains(conversationScope) {
             do {
                 try conversations.save(
@@ -2002,10 +2436,10 @@ final class PiRpcClient: ObservableObject {
                     sessionFile: boundSessionFile,
                     context: currentConversationContext?(conversationScope)
                 )
-            } catch { transcript.appendNotice("进程退出时显示记录未能保存，原始会话文件仍保留。", severity: .error) }
+            } catch { transcript.appendNotice(L10n.t("进程退出时显示记录未能保存，原始会话文件仍保留。", "Failed to save transcript when backend exited; existing session kept.", lang), severity: .error) }
         }
         conversationGeneration = UUID(); conversations.clearTransient(); if archiveIsEphemeral { conversationPreview = nil }; nativeScopeBound = false; boundSessionFile = nil; isSwitchingConversation = true
-        cancelCompanionIntro(); proactiveRequests.removeAll(); invalidateAnalysisTurn(); originalSearchResults.removeAll()
+        cancelCompanionIntro(); cancelVideoChapters(); cancelAllTranslationBatches(); proactiveRequests.removeAll(); videoChaptersRequests.removeAll(); invalidateAnalysisTurn(); originalSearchResults.removeAll()
         let pending = pendingRequests
         pendingRequests.removeAll()
         for (_, continuation) in pending {
@@ -2015,11 +2449,11 @@ final class PiRpcClient: ObservableObject {
         transport = nil
         childPID = nil
         pendingExtensionDialog = nil
-        transcript.apply(.agentSettled(aborted: true))
+        transcript.apply(.agentSettled(aborted: true), language: lang)
 
         let tail = lastStderrLines.last.map { " (\($0))" } ?? ""
         runtimeCapabilities = nil
-        let message = "\(activeBackend.displayName) 后台进程已退出（状态码 \(status)）\(tail)"
+        let message = L10n.t("\(activeBackend.displayName) 后台进程已退出（状态码 \(status)）\(tail)", "\(activeBackend.displayName) background process exited (status \(status))\(tail)", lang)
         connectionState = .error(message)
         transcript.appendNotice(message, severity: .error)
     }

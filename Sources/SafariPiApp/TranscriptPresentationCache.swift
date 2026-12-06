@@ -76,15 +76,22 @@ struct ChatTranscriptUpdate: Encodable {
     let scopeKey: String
     let fontSize: Double
     let fontFamily: String
+    let language: String
     let showProcessRecords: Bool
     let entries: [ChatTranscriptPayload.Entry]
+    let emptyMessage: String?
     let emptyWarning: String?
+    let liveActivity: String?
     let patch: Bool
     let order: [String]?
     init(_ next: ChatTranscriptPayload, previous: ChatTranscriptPayload?) {
         scopeKey = next.scopeKey; fontSize = next.fontSize; fontFamily = next.fontFamily
-        showProcessRecords = next.showProcessRecords; emptyWarning = next.emptyWarning
-        patch = previous?.scopeKey == next.scopeKey
+        language = next.language
+        showProcessRecords = next.showProcessRecords
+        emptyMessage = next.emptyMessage
+        emptyWarning = next.emptyWarning
+        liveActivity = next.liveActivity
+        patch = previous?.scopeKey == next.scopeKey && previous?.language == next.language
         if patch, let previous {
             let old = Dictionary(previous.entries.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
             entries = next.entries.filter { old[$0.id] != $0 }

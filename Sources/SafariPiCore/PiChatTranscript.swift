@@ -148,6 +148,43 @@ public struct PiChatTranscript: Equatable, Sendable, Codable {
         pendingLocalUserEchoCount += 1
     }
 
+    public func hasPreparedIntro(forURL url: String) -> Bool {
+        guard !url.isEmpty else { return false }
+        return entries.contains { entry in
+            entry.preparationID != nil &&
+            entry.attachments.contains { $0.kind == .tabLink && CompanionPrivacy.sameDocumentURL($0.detail, url) }
+        }
+    }
+
+    public mutating func upsertPreparedAssistant(
+        text: String,
+        model: String,
+        id: String,
+        timestamp: Date = Date(),
+        sourceTitle: String = "",
+        sourceURL: String = "",
+        replaceExistingForSameURL: Bool
+    ) {
+        let hasChatHistory = entries.contains { entry in
+            switch entry.role {
+            case .user:
+                return true
+            case .assistant:
+                return entry.preparationID == nil
+            case .notice:
+                return false
+            }
+        }
+        if replaceExistingForSameURL && !hasChatHistory && !sourceURL.isEmpty {
+            entries.removeAll { entry in
+                entry.preparationID != nil &&
+                entry.attachments.contains { $0.kind == .tabLink && CompanionPrivacy.sameDocumentURL($0.detail, sourceURL) }
+            }
+            activeAssistantEntryIndex = entries.lastIndex(where: { $0.role == .assistant && $0.isStreaming })
+        }
+        appendPreparedAssistant(text: text, model: model, id: id, timestamp: timestamp, sourceTitle: sourceTitle, sourceURL: sourceURL)
+    }
+
     public mutating func appendPreparedAssistant(text: String, model: String, id: String, timestamp: Date = Date(), sourceTitle: String = "", sourceURL: String = "") {
         guard !entries.contains(where: { $0.id == id }) else { return }
         let attachment = sourceURL.isEmpty ? [] : [ChatAttachmentSummary(id: id + "-source", label: sourceTitle, detail: sourceURL, kind: .tabLink)]
@@ -182,7 +219,7 @@ public struct PiChatTranscript: Equatable, Sendable, Codable {
         activeAssistantEntryIndex = nil
     }
 
-    public mutating func apply(_ record: PiRpcRecord) {
+    public mutating func apply(_ record: PiRpcRecord, language: ResolvedAppLanguage = .zh) {
         switch record {
         case .agentStart:
             isStreaming = true
@@ -212,7 +249,7 @@ public struct PiChatTranscript: Equatable, Sendable, Codable {
                 toolCallId: callId,
                 toolName: name,
                 argsPreview: nil,
-                outputPreview: Self.boundedPreview(partialText),
+                outputPreview: Self.boundedPreview(partialText, language: language),
                 isRunning: true,
                 isError: false,
                 durationMs: nil
@@ -223,28 +260,28 @@ public struct PiChatTranscript: Equatable, Sendable, Codable {
                 toolCallId: callId,
                 toolName: name,
                 argsPreview: nil,
-                outputPreview: Self.boundedPreview(resultText),
+                outputPreview: Self.boundedPreview(resultText, language: language),
                 isRunning: false,
                 isError: isError,
                 durationMs: durationMs
             )
 
         case .autoRetryStart(let attempt, let maxAttempts, _, _):
-            activeStatusNote = "正在重试 (\(attempt)/\(maxAttempts))…"
+            activeStatusNote = language == .en ? "Retrying (\(attempt)/\(maxAttempts))…" : "正在重试 (\(attempt)/\(maxAttempts))…"
 
         case .autoRetryEnd(let success, _, let finalError):
             activeStatusNote = nil
             if !success, let finalError, !finalError.isEmpty {
-                appendNotice("自动重试失败：\(finalError)", severity: .error)
+                appendNotice(language == .en ? "Auto-retry failed: \(finalError)" : "自动重试失败：\(finalError)", severity: .error)
             }
 
         case .compactionStart:
-            activeStatusNote = "正在压缩上下文…"
+            activeStatusNote = language == .en ? "Compacting context…" : "正在压缩上下文…"
 
         case .compactionEnd(let aborted, let errorMessage):
             activeStatusNote = nil
             if let errorMessage, !errorMessage.isEmpty, !aborted {
-                appendNotice("上下文压缩失败：\(errorMessage)", severity: .warning)
+                appendNotice(language == .en ? "Context compaction failed: \(errorMessage)" : "上下文压缩失败：\(errorMessage)", severity: .warning)
             }
 
         case .agentSettled(let aborted):
@@ -253,7 +290,7 @@ public struct PiChatTranscript: Equatable, Sendable, Codable {
             finalizeAnyStreamingAssistant(markAborted: aborted)
 
         case .extensionError(_, let error):
-            appendNotice("扩展异常：\(error)", severity: .warning)
+            appendNotice(language == .en ? "Extension error: \(error)" : "扩展异常：\(error)", severity: .warning)
 
         case .response, .agentEnd, .turnStart, .turnEnd, .thinkingLevelChanged,
              .sessionInfoChanged, .queueUpdate, .extensionUIRequest, .unknown:
@@ -637,9 +674,11 @@ public struct PiChatTranscript: Equatable, Sendable, Codable {
         }
     }
 
-    private static func boundedPreview(_ text: String) -> String {
+    private static func boundedPreview(_ text: String, language: ResolvedAppLanguage = .zh) -> String {
         guard text.count > maxToolOutputPreviewChars else { return text }
         let prefix = text.prefix(maxToolOutputPreviewChars)
-        return "\(prefix)\n…（已截断，共 \(text.count) 字符）"
+        return language == .en
+            ? "\(prefix)\n… (truncated, \(text.count) chars total)"
+            : "\(prefix)\n…（已截断，共 \(text.count) 字符）"
     }
 }

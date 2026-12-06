@@ -1,4 +1,5 @@
 import Combine
+import Foundation
 import SafariPiCore
 
 /// Shared only by this panel's body and titlebar. Not a backend conversation or persistent store.
@@ -8,6 +9,8 @@ import SafariPiCore
     @Published var showsTabs = false
     @Published var showsSettings = false
     @Published var canStartNewConversation = true
+    @Published private(set) var composerFocusNonce = UUID()
+    func requestComposerFocus() { composerFocusNonce = UUID() }
     func openTabs() { showsSettings = false; showsTabs = true }
     func toggleTabs() { showsSettings = false; showsTabs.toggle() }
     func toggleSettings() { showsTabs = false; showsSettings.toggle() }

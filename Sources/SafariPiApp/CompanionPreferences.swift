@@ -40,12 +40,18 @@ final class CompanionPreferences {
         static let autoStartPi = "SafariPi.autoStartPi"
         static let piWorkingDirectoryPath = "SafariPi.piWorkingDirectoryPath"
         static let piEphemeralSession = "SafariPi.piEphemeralSession"
+        static let togglePanelShortcut = "SafaPi.togglePanelShortcut"
+        static let isUserHidden = "SafaPi.isUserHidden"
     }
 
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+    }
+
+    var resolvedLanguage: ResolvedAppLanguage {
+        L10n.resolved(defaults: defaults)
     }
 
     func readChatRetentionPolicy() throws -> ChatRetentionPolicy {
@@ -279,6 +285,26 @@ final class CompanionPreferences {
     var piEphemeralSession: Bool {
         get { boolValue(forKey: Keys.piEphemeralSession, default: false) }
         set { defaults.set(newValue, forKey: Keys.piEphemeralSession) }
+    }
+
+    var togglePanelShortcut: GlobalShortcut {
+        get {
+            guard let data = defaults.data(forKey: Keys.togglePanelShortcut),
+                  let shortcut = try? JSONDecoder().decode(GlobalShortcut.self, from: data),
+                  shortcut.isValid else {
+                return .defaultToggle
+            }
+            return shortcut
+        }
+        set {
+            guard newValue.isValid, let data = try? JSONEncoder().encode(newValue) else { return }
+            defaults.set(data, forKey: Keys.togglePanelShortcut)
+        }
+    }
+
+    var isUserHidden: Bool {
+        get { boolValue(forKey: Keys.isUserHidden, default: false) }
+        set { defaults.set(newValue, forKey: Keys.isUserHidden) }
     }
 
     private func boolValue(forKey key: String, default defaultValue: Bool) -> Bool {

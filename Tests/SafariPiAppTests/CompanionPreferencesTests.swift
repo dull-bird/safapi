@@ -107,4 +107,62 @@ import SafariPiCore
         prefs.setRuntimeSource(.custom, for: .codex)
         #expect(PiRpcClient.resolveBinaryPath(for: .codex, paths: paths, preferences: prefs) == customBin.path)
     }
+
+    @Test func switchingAwayFromUninstalledOrStoppedBackendRemainsUnlocked() async {
+        let suite = "SafaPiSwitchUnlock." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("safapi-switch-unlock-" + UUID().uuidString, isDirectory: true)
+        defer { defaults.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: root) }
+
+        let prefs = CompanionPreferences(defaults: defaults)
+        let archive = ConversationArchive(root: root.appendingPathComponent("archive"))
+        let runtimePaths = BackendRuntimePaths(rootDirectory: root.appendingPathComponent("runtime-root"))
+        let client = PiRpcClient(preferences: prefs, conversations: archive, runtimePaths: runtimePaths)
+        client.disableChildLaunch = true
+        defer { client.stop() }
+
+        await client.selectBackend(.claude)
+        #expect(client.activeBackend == .claude)
+        #expect(client.isSwitchingConversation)
+        #expect(!client.mayChangeNativeConfiguration)
+        #expect(client.maySwitchBackendOrRuntime)
+
+        client.setRuntimeSource(.managed, for: .claude)
+        client.setConfigIsolation(.isolated, for: .claude)
+        #expect(client.runtimeSource(for: .claude) == .managed)
+        #expect(client.configIsolation(for: .claude) == .isolated)
+
+        await client.selectBackend(.agy)
+        #expect(client.activeBackend == .agy)
+        #expect(prefs.backendKind == .agy)
+    }
+
+    @Test func toggleShortcutAndUserHiddenPersistAndRecoverFromCorruption() {
+        let suite = "SafaPiShortcutPrefs." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let prefs = CompanionPreferences(defaults: defaults)
+        #expect(prefs.togglePanelShortcut == .defaultToggle)
+        #expect(!prefs.isUserHidden)
+
+        let custom = GlobalShortcut(
+            keyCode: 40,
+            carbonModifiers: GlobalShortcut.cmdModifier | GlobalShortcut.shiftModifier
+        )
+        prefs.togglePanelShortcut = custom
+        prefs.isUserHidden = true
+        #expect(CompanionPreferences(defaults: defaults).togglePanelShortcut == custom)
+        #expect(CompanionPreferences(defaults: defaults).isUserHidden)
+
+        // Invalid assignment is ignored; corrupt stored data falls back cleanly to defaultToggle.
+        prefs.togglePanelShortcut = GlobalShortcut(keyCode: 12, carbonModifiers: GlobalShortcut.cmdModifier)
+        #expect(prefs.togglePanelShortcut == custom)
+        defaults.set(Data("broken-json".utf8), forKey: "SafaPi.togglePanelShortcut")
+        #expect(prefs.togglePanelShortcut == .defaultToggle)
+
+        let invalidEncoded = try! JSONEncoder().encode(GlobalShortcut(keyCode: 35, carbonModifiers: 0))
+        defaults.set(invalidEncoded, forKey: "SafaPi.togglePanelShortcut")
+        #expect(prefs.togglePanelShortcut == .defaultToggle)
+    }
 }

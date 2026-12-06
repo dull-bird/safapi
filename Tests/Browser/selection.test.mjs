@@ -153,3 +153,70 @@ test('selection assist uses document coordinates, defers while pointer is down, 
   run({ operation: 'selection_clear' });
   dom.window.close();
 });
+
+test('selection assist supports two-phase peek/ack, ask and translate actions, SPA rebind, and isolated translation bubble', async () => {
+  const { dom, w, run } = fixture('https://example.org/docs/start');
+  const prep = run({ operation: 'prepare_reading', lang: 'en' });
+
+  const textNode = w.document.getElementById('p1').firstChild;
+  const range = w.document.createRange();
+  range.setStart(textNode, 0);
+  range.setEnd(textNode, 39);
+  const sel = w.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  w.__safariPiPageV1.selectionAssist.update();
+
+  const overlay = w.document.querySelector('[data-safapi-overlay="selection"]');
+  const askBtn = overlay.shadowRoot.querySelector('.seg-ask');
+  const txBtn = overlay.shadowRoot.querySelector('.seg-tx');
+  assert.ok(askBtn);
+  assert.ok(txBtn);
+
+  // Ask button sets action='ask' and peek preserves until selection_ack
+  askBtn.click();
+  const peeked = run({ operation: 'selection_take', includeLive: false, peek: true, ensureAssist: true, lang: 'zh' });
+  assert.equal(peeked.found, true);
+  assert.equal(peeked.action, 'ask');
+  const peekedAgain = run({ operation: 'selection_take', includeLive: false, peek: true });
+  assert.equal(peekedAgain.found, true);
+  assert.equal(peekedAgain.id, peeked.id);
+  const ack = run({ operation: 'selection_ack', id: peeked.id });
+  assert.equal(ack.acked, true);
+  assert.equal(run({ operation: 'selection_take', includeLive: false, peek: true }).found, false);
+
+  // Translate button sets action='translate' with selection rect
+  w.getSelection().removeAllRanges();
+  w.getSelection().addRange(range);
+  w.__safariPiPageV1.selectionAssist.update();
+  txBtn.click();
+  const txClaim = run({ operation: 'selection_take', includeLive: false, peek: true });
+  assert.equal(txClaim.found, true);
+  assert.equal(txClaim.action, 'translate');
+  assert.ok(txClaim.rect);
+  run({ operation: 'selection_ack', id: txClaim.id });
+
+  // Translation bubble is isolated overlay and does not bump reading revision
+  const shown = run({
+    operation: 'selection_translation_show',
+    sourceText: 'Airfoil lift',
+    translatedText: '翼型升力源于气流下偏与压力差。',
+    lang: 'zh',
+    rect: txClaim.rect,
+  });
+  assert.equal(shown.shown, true);
+  assert.ok(w.document.querySelector('[data-safapi-overlay="selection-translation"]'));
+  await Promise.resolve();
+  assert.equal(run({ operation: 'reading_status' }).revision, prep.revision);
+
+  // SPA pushState rebinds assist without tearing down, while discarding prior-page pending selections
+  txBtn.click();
+  w.history.pushState({}, '', '/docs/next');
+  w.__safariPiPageV1.selectionAssist.update();
+  assert.ok(w.document.querySelector('[data-safapi-overlay="selection"]'));
+  assert.equal(run({ operation: 'selection_take', includeLive: false }).found, false);
+
+  run({ operation: 'reading_cancel' });
+  assert.equal(w.document.querySelector('[data-safapi-overlay="selection-translation"]'), null);
+  dom.window.close();
+});

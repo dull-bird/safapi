@@ -43,6 +43,21 @@ struct ChatPresentationTests {
         #expect(transcript.liveActivityLabel(isPreparingPrompt: false) == nil)
     }
 
+    @Test func inlineThinkingActivityDisappearsWhenVisibleTextBeginsStreaming() {
+        var transcript = PiChatTranscript()
+        #expect(transcript.inlineThinkingActivityLabel(isPreparingPrompt: true) == "正在整理页面信息…")
+        transcript.apply(.agentStart)
+        #expect(transcript.inlineThinkingActivityLabel(isPreparingPrompt: false) == "正在思考…")
+        transcript.apply(.toolExecutionStart(toolCallId: "t1", toolName: "web_search", argsPreview: "{}"))
+        #expect(transcript.inlineThinkingActivityLabel(isPreparingPrompt: false) == "正在检索公开资料…")
+        transcript.apply(.messageUpdate(delta: .textStart(contentIndex: 1), usage: nil))
+        transcript.apply(.messageUpdate(delta: .textDelta(contentIndex: 1, delta: "开始输出回答"), usage: nil))
+        #expect(transcript.inlineThinkingActivityLabel(isPreparingPrompt: false) == nil)
+        transcript.apply(.messageEnd(PiWireMessage(role: "assistant", text: "开始输出回答", blocks: [.text("开始输出回答")], stopReason: "stop")))
+        transcript.apply(.agentSettled(aborted: false))
+        #expect(transcript.inlineThinkingActivityLabel(isPreparingPrompt: false) == nil)
+    }
+
     @Test func detectsArxivPDFEndpointsWithoutGuessingHTMLOrUnrelatedHosts() {
         for raw in ["https://arxiv.org/pdf/2310.15008", "https://arxiv.org/pdf/2310.15008v2#page=3",
                     "https://www.arxiv.org/pdf/2301.00001", "https://arxiv.org/pdf/hep-th/9901001",

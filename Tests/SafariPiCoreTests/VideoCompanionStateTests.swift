@@ -72,4 +72,76 @@ struct VideoCompanionStateTests {
         #expect(VideoCompanionState.timestamp(.infinity) == "0:00")
         #expect(VideoCompanionState.timestamp(3661) == "1:01:01")
     }
+
+    @Test func subtitleExportFormatsMarkdownPlainTextAndSRTCleanly() {
+        let cues = [
+            VideoSubtitleCue(start: 1.2, end: 4.5, text: "Hello world."),
+            VideoSubtitleCue(start: 5.0, end: 8.0, text: "Second line"),
+            VideoSubtitleCue(start: 25.0, end: 29.0, text: "新段落开始。")
+        ]
+        let chapters = [VideoSubtitleChapter(start: 0, text: "Intro")]
+        let md = VideoSubtitleExport.format(
+            title: "Demo Talk",
+            url: "https://www.bilibili.com/video/BV1xx411c7mD",
+            trackLabel: "中文（自动生成）",
+            cues: cues,
+            chapters: chapters,
+            format: .timestampedMarkdown
+        )
+        #expect(md.contains("# Demo Talk"))
+        #expect(md.contains("Track: 中文（自动生成） (3 lines)"))
+        #expect(md.contains("- [0:00] Intro"))
+        #expect(md.contains("[0:01] Hello world."))
+        #expect(md.contains("[0:25] 新段落开始。"))
+
+        let plain = VideoSubtitleExport.format(title: "Demo", url: "https://example.org", cues: cues, format: .plainText)
+        #expect(plain.contains("Hello world. Second line"))
+        #expect(plain.contains("\n\n新段落开始。"))
+
+        let srt = VideoSubtitleExport.format(title: "Demo", url: "https://example.org", cues: cues, format: .srt)
+        #expect(srt.contains("1\n00:00:01,200 --> 00:00:04,500\nHello world."))
+
+        #expect(VideoSubtitleExport.Format.from(raw: "plainText") == .plainText)
+        #expect(VideoSubtitleExport.Format.from(raw: "unknown") == .timestampedMarkdown)
+        #expect(VideoSubtitleExport.Format.plainText.shortLabel(for: .zh) == "纯文本")
+        #expect(VideoSubtitleExport.Format.plainText.shortLabel(for: .en) == "Plain Text")
+        #expect(VideoSubtitleExport.Format.srt.fileExtension == "srt")
+    }
+
+    @Test func nativeAndAIChaptersValidateBoundsTrackActiveSectionAndSampleLongTranscript() {
+        let nativeRaw = [
+            VideoSubtitleChapter(start: 140, text: "Case Study \u{00B7} Cash Flow"),
+            VideoSubtitleChapter(start: 20, text: "Core Problem")
+        ]
+        let nativeSections = VideoChapterSection.fromNativeChapters(nativeRaw, duration: 300, language: .zh)
+        #expect(nativeSections.count == 3)
+        #expect(nativeSections[0].start == 0)
+        #expect(nativeSections[0].title == "开场")
+        #expect(nativeSections[1].start == 20)
+        #expect(nativeSections[1].end == 140)
+        #expect(nativeSections[2].start == 140)
+        #expect(nativeSections[2].end == 300)
+        #expect(nativeSections[2].title == "Case Study Cash Flow")
+
+        #expect(VideoChapterSection.activeChapter(in: nativeSections, at: 10)?.title == "开场")
+        #expect(VideoChapterSection.activeChapter(in: nativeSections, at: 80)?.title == "Core Problem")
+        #expect(VideoChapterSection.activeChapter(in: nativeSections, at: 260)?.title == "Case Study Cash Flow")
+
+        let shortSingle = [VideoSubtitleChapter(start: 0, text: "Only One")]
+        #expect(VideoChapterSection.fromNativeChapters(shortSingle, duration: 300).isEmpty)
+
+        // Simulate a 1-hour video with 360 cues
+        let longCues = (0..<360).map { idx in
+            VideoSubtitleCue(
+                start: Double(idx * 10),
+                end: Double(idx * 10 + 8),
+                text: "Segment \(idx) explanation about distributed systems and caching tradeoffs in practice."
+            )
+        }
+        let digest = VideoSubtitleExport.sampledTranscriptForChapters(cues: longCues, duration: 3600, maxChars: 2400)
+        #expect(!digest.isComplete)
+        #expect(digest.text.count <= 2400)
+        #expect(digest.text.contains("[0:00]"))
+        #expect(digest.text.contains("[58:") || digest.text.contains("[59:") || digest.text.contains("[57:"))
+    }
 }

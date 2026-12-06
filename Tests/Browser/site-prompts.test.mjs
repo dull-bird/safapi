@@ -4,6 +4,7 @@ import {
   SITE_TYPES,
   classifyWebsite,
   normalizeSiteType,
+  sanitizeSitePackGuidance,
   buildWebLearningSystemPrompt,
 } from '../../Resources/safari-site-prompts.mjs';
 
@@ -76,4 +77,35 @@ test('liveUpdating flag adds explicit guidance to summarize current state of dyn
   assert.ok(!staticPrompt.includes('动态更新提示'));
   assert.ok(livePrompt.includes('动态更新提示'));
   assert.ok(livePrompt.includes('当前时刻页面上正在呈现什么核心内容'));
+});
+
+test('sitePack guidance injects cleanly while stripping control chars and keeping schema intact', () => {
+  const prompt = buildWebLearningSystemPrompt({
+    siteType: 'code',
+    includeHighlights: true,
+    sitePack: {
+      id: 'leetcode',
+      name: 'LeetCode Coach\u0007',
+      introGuidance: 'Explain constraints without spoiling solution.',
+      highlightGuidance: 'Highlight boundary constraints.',
+    },
+  });
+  assert.ok(prompt.includes('站点适配插件（LeetCode Coach）'));
+  assert.ok(prompt.includes('Explain constraints without spoiling solution.'));
+  assert.ok(prompt.includes('Highlight boundary constraints.'));
+  assert.ok(!prompt.includes('\u0007'));
+  assert.equal(sanitizeSitePackGuidance('not-an-object'), null);
+});
+
+test('buildWebLearningSystemPrompt produces crisp English guidance and JSON schema when language is en', () => {
+  const prompt = buildWebLearningSystemPrompt({
+    siteType: 'paper',
+    includeHighlights: true,
+    liveUpdating: false,
+    language: 'en',
+  });
+  assert.ok(prompt.includes('Output ONLY JSON matching:'));
+  assert.ok(prompt.includes('Paper & Academic (paper)'));
+  assert.ok(prompt.includes('pageHighlights'));
+  assert.ok(!/[\u4e00-\u9fff]/.test(prompt), 'English prompt should not contain Chinese instructions');
 });

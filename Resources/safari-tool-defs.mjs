@@ -282,6 +282,52 @@ export const SAFARI_TOOL_DEFS = [
     },
   },
   {
+    name: 'safari_a2ui',
+    operation: 'a2ui',
+    readOnly: false,
+    description: 'Render or update a declarative native SwiftUI A2UI v1.0 card in SafaPi sidebar (strict component catalog: Column, Row, Card, Tabs, List, Divider, Text, Badge, Button, TextField, CheckBox, ChoicePicker, Slider; zero HTML/JS). Pass either messages ([{createSurface}, {updateComponents}, {updateDataModel}, {deleteSurface}]) or shorthand {action:"render"|"update_data"|"delete", surfaceId, title, subtitle, root, components, dataModel, path}.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['render', 'update_data', 'delete'] },
+        surfaceId: { type: 'string', minLength: 1, maxLength: 64 },
+        title: { type: 'string', minLength: 1, maxLength: 120 },
+        subtitle: { type: 'string', minLength: 1, maxLength: 240 },
+        root: { type: 'string', minLength: 1, maxLength: 64 },
+        components: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 48,
+          items: { type: 'object', additionalProperties: true },
+        },
+        dataModel: { type: 'object', additionalProperties: true },
+        path: { type: 'string', minLength: 1, maxLength: 256 },
+        messages: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 12,
+          items: { type: 'object', additionalProperties: true },
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'safari_translate_page',
+    operation: 'translate_page',
+    readOnly: false,
+    description: 'Run plugin-free Immersive Translation on the active Safari webpage in bilingual (translation below each paragraph), replace (lossless in-place swap), or off (restore original) mode.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['bilingual', 'replace', 'off'] },
+        targetLanguage: { type: 'string', enum: ['auto', 'zh-Hans', 'en', 'ja'] },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'web_search',
     operation: 'web_search',
     readOnly: true,

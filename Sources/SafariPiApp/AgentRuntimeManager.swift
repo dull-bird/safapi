@@ -10,17 +10,18 @@ enum AgentRuntimeManagerError: Error, LocalizedError {
     case unsafeDirectoryPath
 
     var errorDescription: String? {
+        let lang = L10n.resolved()
         switch self {
         case .unsupportedManagedInstall(let name):
-            return "\(name) 需通过官方安装器安装，暂不支持 npm 托管安装。"
+            return L10n.t("\(name) 需通过官方安装器安装，暂不支持 npm 托管安装。", "\(name) requires the official installer; npm managed install is not supported.", lang)
         case .npmNotFound:
-            return "未检测到 npm（请先安装 Node.js 20+，例如通过 Homebrew 安装 node）。"
+            return L10n.t("未检测到 npm（请先安装 Node.js 20+，例如通过 Homebrew 安装 node）。", "npm not found (install Node.js 20+, e.g. via Homebrew).", lang)
         case .installFailed(let detail):
-            return "隔离安装未完成：\(detail)"
+            return L10n.t("隔离安装未完成：\(detail)", "Isolated install failed: \(detail)", lang)
         case .missingInstalledBinary(let expected):
-            return "安装已完成，但未找到可执行文件：\(expected)"
+            return L10n.t("安装已完成，但未找到可执行文件：\(expected)", "Install finished, but binary was not found: \(expected)", lang)
         case .unsafeDirectoryPath:
-            return "目标目录路径校验未通过，已拒绝删除。"
+            return L10n.t("目标目录路径校验未通过，已拒绝删除。", "Target directory failed safety validation.", lang)
         }
     }
 }
@@ -94,7 +95,7 @@ final class AgentRuntimeManager: ObservableObject {
         if FileManager.default.fileExists(atPath: dir.path) {
             try FileManager.default.removeItem(at: dir)
         }
-        statusMessages[kind] = "已清空隔离配置目录"
+        statusMessages[kind] = L10n.t("已清空隔离配置目录", "Cleared isolated profile directory", L10n.resolved())
         errorMessages.removeValue(forKey: kind)
     }
 
@@ -106,7 +107,7 @@ final class AgentRuntimeManager: ObservableObject {
         if FileManager.default.fileExists(atPath: dir.path) {
             try FileManager.default.removeItem(at: dir)
         }
-        statusMessages[kind] = "已卸载托管版本"
+        statusMessages[kind] = L10n.t("已卸载托管版本", "Uninstalled managed runtime", L10n.resolved())
         errorMessages.removeValue(forKey: kind)
         refreshStatus()
         onRuntimeChanged?()
@@ -131,7 +132,7 @@ final class AgentRuntimeManager: ObservableObject {
 
         installingBackends.insert(kind)
         errorMessages.removeValue(forKey: kind)
-        statusMessages[kind] = "正在准备隔离目录并安装 \(spec.npmPackage)…"
+        statusMessages[kind] = L10n.t("正在准备隔离目录并安装 \(spec.npmPackage)…", "Preparing isolated directory and installing \(spec.npmPackage)…", L10n.resolved())
         defer { installingBackends.remove(kind) }
 
         try FileManager.default.createDirectory(
@@ -157,13 +158,14 @@ final class AgentRuntimeManager: ObservableObject {
                 errorMessages[kind] = err.localizedDescription
                 throw err
             }
-            let versionLabel = managedVersions[kind].map { "v\($0)" } ?? "最新版本"
-            statusMessages[kind] = "已隔离安装 \(versionLabel)"
+            let lang = L10n.resolved()
+            let versionLabel = managedVersions[kind].map { "v\($0)" } ?? L10n.t("最新版本", "latest", lang)
+            statusMessages[kind] = L10n.t("已隔离安装 \(versionLabel)", "Installed isolated \(versionLabel)", lang)
             onRuntimeChanged?()
             return installedBin
         } catch {
             if error is CancellationError {
-                statusMessages[kind] = "安装已取消"
+                statusMessages[kind] = L10n.t("安装已取消", "Installation cancelled", L10n.resolved())
             } else {
                 errorMessages[kind] = error.localizedDescription
                 statusMessages[kind] = ""

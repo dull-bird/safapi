@@ -12,6 +12,23 @@ public enum WebsiteCategory: String, CaseIterable, Equatable, Sendable {
     case general
 
     public var displayName: String {
+        displayName(for: .zh)
+    }
+
+    public func displayName(for language: ResolvedAppLanguage) -> String {
+        if language == .en {
+            switch self {
+            case .search: return "Search Results"
+            case .paper: return "Paper & Academic"
+            case .docs: return "Technical Docs"
+            case .code: return "Code Repository"
+            case .encyclopedia: return "Encyclopedia"
+            case .discussion: return "Discussion"
+            case .newsArticle: return "Article & News"
+            case .video: return "Video"
+            case .general: return "Webpage"
+            }
+        }
         switch self {
         case .search: return "搜索结果页"
         case .paper: return "论文与学术资料"

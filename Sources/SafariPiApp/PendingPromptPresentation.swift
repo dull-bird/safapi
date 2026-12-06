@@ -6,10 +6,12 @@ struct PendingPromptPresentation {
     enum Stage {
         case preparing, sending
 
-        var label: String {
+        var label: String { label(for: .zh) }
+
+        func label(for language: ResolvedAppLanguage) -> String {
             switch self {
-            case .preparing: return "正在整理页面信息…"
-            case .sending: return "正在发送…"
+            case .preparing: return L10n.t("正在整理页面信息…", "Gathering page context…", language)
+            case .sending: return L10n.t("正在发送…", "Sending…", language)
             }
         }
     }
@@ -21,15 +23,19 @@ struct PendingPromptPresentation {
     let attachments: [SafariContextAttachment]
     var stage: Stage = .preparing
 
-    var displayText: String {
+    var displayText: String { displayText(for: L10n.resolved()) }
+
+    func displayText(for language: ResolvedAppLanguage) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "请结合附带的 Safari 上下文进行梳理或解答。" : trimmed
+        return trimmed.isEmpty
+            ? L10n.t("请结合附带的 Safari 上下文进行梳理或解答。", "Please explain or answer using the attached Safari context.", language)
+            : trimmed
     }
 
-    func project(_ transcript: PiChatTranscript, currentOrigin: ConversationOrigin?) -> PiChatTranscript {
+    func project(_ transcript: PiChatTranscript, currentOrigin: ConversationOrigin?, language: ResolvedAppLanguage = L10n.resolved()) -> PiChatTranscript {
         guard currentOrigin == origin, !transcript.entries.contains(where: { $0.id == id }) else { return transcript }
         var copy = transcript
-        copy.appendLocalUserMessage(displayText: displayText, attachments: attachments.map(\.summary), id: id, timestamp: timestamp)
+        copy.appendLocalUserMessage(displayText: displayText(for: language), attachments: attachments.map { $0.summary(for: language) }, id: id, timestamp: timestamp)
         return copy
     }
 

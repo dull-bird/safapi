@@ -8,7 +8,8 @@ class FriendlyCopyTests(unittest.TestCase):
         source = (ROOT / 'Sources/SafariPiApp/ReadingCompanionCard.swift').read_text().split('struct CompanionPrivacySettings')[0]
         self.assertEqual(source.count('Button('), 1)
         self.assertIn('if companion.readingFailure != nil || (companion.waitingForPage && companion.preparationFollowupDelay == nil)', source)
-        self.assertIn('Button("重新读取", action: onRetry)', source)
+        self.assertIn('action: onRetry)', source)
+        self.assertIn('重新读取', source)
         self.assertIn('lineLimit(2)', source)
         for unwanted in ('Toggle(', '讨论当前页', '重新预读', '排除本站', '本地', '章节', '字符', '不自动上传'):
             self.assertNotIn(unwanted, source)
@@ -40,12 +41,12 @@ class FriendlyCopyTests(unittest.TestCase):
     def test_native_conversation_boundary_is_visible_and_history_takes_precedence(self):
         source = (ROOT / 'Sources/SafariPiApp/TopicConversationBar.swift').read_text()
         self.assertIn('Text(contextBoundaryText)', source)
-        self.assertIn('按组名匹配，身份未核实', source)
-        self.assertIn('按网页地址匹配，非标签身份', source)
-        self.assertIn('“历史”或“新对话”', source)
+        self.assertIn('同组标签共享对话', source)
+        self.assertIn('本页专属对话', source)
+        for old_jargon in ('按组名匹配，身份未核实', '按网页地址匹配，非标签身份', '已自动跟随 Safari 原生标签页组'):
+            self.assertNotIn(old_jargon, source)
         help_body = source.split('private var contextHelpText: String {', 1)[1]
         self.assertLess(help_body.index('if workspace.isViewingHistoricalOverride'), help_body.index('if let group'))
-        self.assertNotIn('已自动跟随 Safari 原生标签页组', source)
 
     def test_teaching_style_is_explicit(self):
         prompt = (ROOT / 'Resources/safari-system-prompt.md').read_text()

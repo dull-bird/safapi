@@ -45,7 +45,7 @@ import SwiftUI
                 self.latest = row
                 if self.records {
                     do { try self.log.append(row); self.logError = nil }
-                    catch { self.logError = "性能日志写入失败；已停止记录"; self.records = false }
+                    catch { self.logError = L10n.t("性能日志写入失败；已停止记录", "Failed to write performance log; logging paused", L10n.resolved(defaults: self.defaults)); self.records = false }
                 }
                 previousApp = app; previousBackend = worker; previousPID = pid; previousTime = now
                 try? await Task.sleep(for: .seconds(10))
@@ -56,37 +56,37 @@ import SwiftUI
     func resetProtection() { protection = ResourceProtection() }
     func deleteLogs() {
         records = false
-        do { try log.delete(); logError = nil } catch { logError = "性能日志删除失败" }
+        do { try log.delete(); logError = nil } catch { logError = L10n.t("性能日志删除失败", "Failed to delete performance log", L10n.resolved(defaults: defaults)) }
     }
 }
 
 struct PerformanceSettingsView: View {
     @ObservedObject var monitor: PerformanceMonitor
     @ObservedObject var companion: ReadingCompanion
+    @AppStorage(AppLanguage.defaultsKey) private var appLanguageRaw = AppLanguage.zhHans.rawValue
+    private var lang: ResolvedAppLanguage { AppLanguage.from(raw: appLanguageRaw).resolved() }
     var body: some View {
-        GroupBox("性能监控与保护") {
-            VStack(alignment: .leading, spacing: 7) {
-                if let row = monitor.latest {
-                    Text("CPU：SafaPi \(percent(row.appCPU))，Pi \(percent(row.backendCPU))")
-                    Text("整页准备请求 \(row.pagePreparations) 次，变更检查 \(row.revisionChecks) 次，最近准备 \(row.lastPreparationMs) ms（含缓存/失败请求）")
-                    Text("内存：SafaPi \(mb(row.appFootprintMB))（物理占用）Pi \(mb(row.backendResidentMB))（RSS，含共享页）")
-                }
-                Text("10 秒采样；CPU 100% = 一个核心。仅采样 SafaPi / 直接 Pi 子进程，不含 Safari、短时辅助进程或全机负载。非系统性能保证。")
-                    .foregroundStyle(.secondary)
-                Toggle("记录本地性能日志（不含内容）", isOn: $monitor.records)
-                Text("最多两份 × 512 KiB；路径：~/Library/Application Support/SafariPi/Diagnostics/performance.jsonl。默认仅本地记录，可关闭；无上传。")
-                    .foregroundStyle(.secondary).textSelection(.enabled)
-                Text("连续约 30 秒 CPU ≥50% 或内存超预算（SafaPi 512 MiB / Pi RSS 1 GiB），暂停自动读取。不会杀进程或中断显式聊天。保护只减少后台工作，不保证资源立即回落。")
-                    .foregroundStyle(.secondary)
-                if let reason = companion.safetyPauseReason {
-                    Text("自动感知已保护性暂停：\(reason)").foregroundStyle(.orange)
-                    Button("人工恢复自动读取") { monitor.resetProtection(); companion.resumeAfterPerformancePause() }
-                }
-                if let error = monitor.logError { Text(error).foregroundStyle(.orange) }
-                Button("停止并删除性能日志") { monitor.deleteLogs() }
-            }.font(.caption2).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
-        }
+        VStack(alignment: .leading, spacing: 7) {
+            if let row = monitor.latest {
+                Text(L10n.t("CPU：SafaPi \(percent(row.appCPU))，后端 \(percent(row.backendCPU))", "CPU: SafaPi \(percent(row.appCPU)), Backend \(percent(row.backendCPU))", lang))
+                Text(L10n.t("整页准备请求 \(row.pagePreparations) 次，变更检查 \(row.revisionChecks) 次，最近准备 \(row.lastPreparationMs) ms（含缓存/失败请求）", "Preparations \(row.pagePreparations), revision checks \(row.revisionChecks), last \(row.lastPreparationMs) ms", lang))
+                Text(L10n.t("内存：SafaPi \(mb(row.appFootprintMB))（物理占用）后端 \(mb(row.backendResidentMB))（RSS，含共享页）", "Memory: SafaPi \(mb(row.appFootprintMB)) physical, Backend \(mb(row.backendResidentMB)) RSS", lang))
+            }
+            Text(L10n.t("10 秒采样；CPU 100% = 一个核心。仅采样 SafaPi 与直接子进程，不含 Safari 或全机负载。", "10s sampling for SafaPi and direct backend process only (100% CPU = 1 core).", lang))
+                .foregroundStyle(.secondary)
+            Toggle(L10n.t("记录本地性能日志（不含内容）", "Write local performance log (no page content)", lang), isOn: $monitor.records)
+            Text(L10n.t("最多两份 × 512 KiB；路径：~/Library/Application Support/SafariPi/Diagnostics/performance.jsonl。无上传。", "Max 2 x 512 KiB at ~/Library/Application Support/SafariPi/Diagnostics/performance.jsonl. Never uploaded.", lang))
+                .foregroundStyle(.secondary).textSelection(.enabled)
+            Text(L10n.t("连续约 30 秒 CPU ≥50% 或内存超预算（SafaPi 512 MiB / 后端 1 GiB），暂停自动读取。不会杀进程或中断显式聊天。", "Pauses automatic background reads if CPU >=50% for ~30s or memory budget is exceeded; never interrupts active chat.", lang))
+                .foregroundStyle(.secondary)
+            if let reason = companion.safetyPauseReason {
+                Text(L10n.t("自动感知已保护性暂停：\(reason)", "Automatic reads paused for resource protection: \(reason)", lang)).foregroundStyle(.orange)
+                Button(L10n.t("人工恢复自动读取", "Resume Automatic Reading", lang)) { monitor.resetProtection(); companion.resumeAfterPerformancePause() }
+            }
+            if let error = monitor.logError { Text(error).foregroundStyle(.orange) }
+            Button(L10n.t("停止并删除性能日志", "Stop & Delete Performance Logs", lang)) { monitor.deleteLogs() }
+        }.font(.caption2).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
     }
-    private func percent(_ v: Double?) -> String { v.map { String(format: "%.1f%%", $0) } ?? "采样中/不可用" }
-    private func mb(_ v: Double?) -> String { v.map { String(format: "%.1f MiB", $0) } ?? "不可用" }
+    private func percent(_ v: Double?) -> String { v.map { String(format: "%.1f%%", $0) } ?? L10n.t("采样中", "Sampling", lang) }
+    private func mb(_ v: Double?) -> String { v.map { String(format: "%.1f MiB", $0) } ?? L10n.t("不可用", "N/A", lang) }
 }

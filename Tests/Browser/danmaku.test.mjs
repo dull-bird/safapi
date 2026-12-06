@@ -78,6 +78,8 @@ test('timeline auto-launches local AI danmaku strictly at revealAt, syncs pause/
   const host = f.w.document.querySelector('[data-safapi-overlay="danmaku"]');
   assert.ok(host);
   assert.equal(host.parentElement.className, 'bpx-player-video-area');
+  const styleText = host.shadowRoot.querySelector('style').textContent;
+  assert.ok(styleText.includes('font-size:24px'));
   const stage = host.shadowRoot.querySelector('.stage');
   const items = stage.querySelectorAll('.item');
   assert.equal(items.length, 1);
@@ -152,5 +154,20 @@ test('danmaku_send validates document/playback identity, safely escapes HTML, ha
   assert.equal(f.w.document.querySelector('[data-safapi-overlay="danmaku"]'), null);
   assert.equal(f.w.__safariPiPageV1.danmaku, null);
   assert.equal(f.network, 0);
+  f.dom.window.close();
+});
+
+test('timeline never floats unedited plain subtitles or robotic prefixes onto danmaku overlay', async () => {
+  const f = await fixture({
+    rows: [
+      { start: 10, text: '今天天气不错我们一起看看这个例子吧' },
+    ],
+  });
+  f.run({ operation: 'timeline_start', danmakuEnabled: true });
+  const plan = f.run({ operation: 'timeline_plan', danmakuEnabled: true });
+  assert.equal(plan.entries.length, 1);
+  assert.equal(plan.entries[0].message.includes('这一段的字幕'), false);
+  f.at(14);
+  assert.equal(f.w.document.querySelector('[data-safapi-overlay="danmaku"]'), null);
   f.dom.window.close();
 });

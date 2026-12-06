@@ -42,7 +42,7 @@ FORBIDDEN_PATTERNS = [
     (re.compile(r"\bgho_[0-9A-Za-z]{20,}\b"), "Potential GitHub OAuth token"),
 ]
 
-BINARY_SUFFIXES = {".woff2", ".icns", ".png", ".jpg", ".jpeg", ".dmg"}
+BINARY_SUFFIXES = {".woff2", ".icns", ".png", ".jpg", ".jpeg", ".dmg", ".mp4", ".gif"}
 
 
 def iter_files(targets):

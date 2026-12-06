@@ -1,0 +1,214 @@
+{
+  "schemaVersion": 1,
+  "id": "arxiv-paper",
+  "version": "1.0.0",
+  "name": {
+    "zh": "论文精读助手（arXiv / PDF）",
+    "en": "Research Paper Companion"
+  },
+  "description": {
+    "zh": "提取论文作者与元数据，提供第一性原理拆解、网页关键点高亮与交互式精读卡。",
+    "en": "Extracts paper metadata and provides first-principles breakdowns, highlights, and a study card."
+  },
+  "author": "SafaPi",
+  "priority": 65,
+  "category": "paper",
+  "match": {
+    "hosts": ["arxiv.org", "alphaxiv.org", "openreview.net", "aclanthology.org", "semanticscholar.org", "huggingface.co"],
+    "pathPatterns": ["^/(?:abs|html|pdf|forum|papers)/", "^/[0-9]{4}\\.[0-9]{4,5}"],
+    "excludePathPatterns": ["^/search(?:/|$)"],
+    "pageKinds": ["pdf"]
+  },
+  "proactive": {
+    "introGuidance": {
+      "zh": "用大白话直接说透这篇论文具体解决什么痛点、核心方法巧在哪里、关键假设或实验局限是什么；少堆术语黑话。",
+      "en": "Explain clearly what problem the paper solves, the key insight behind its method, and critical assumptions or limits in plain words."
+    },
+    "highlightGuidance": {
+      "zh": "优先在网页标出核心结论（takeaway）、核心方法直觉（concept）与关键前提或局限（caution），批注翻成人话。",
+      "en": "Prefer highlighting main takeaways, core method concepts, and crucial assumptions or limitations."
+    },
+    "chatGuidance": {
+      "zh": "这是学术论文或 PDF 页面。按需补充原文段落 citationURL 引用；推导公式用通俗直觉先行。",
+      "en": "Include exact paragraph citationURL links when citing HTML blocks and lead mathematical explanations with intuition."
+    }
+  },
+  "extract": {
+    "excludeSelectors": [".ltx_bibliography", "footer", ".package-info"],
+    "fields": {
+      "authors": ".authors, .ltx_authors",
+      "dateline": ".dateline",
+      "subjects": ".subheader, .tablecell.subjects",
+      "abstractLead": "blockquote.abstract, .ltx_abstract"
+    }
+  },
+  "quickActions": [
+    {
+      "id": "study-card",
+      "label": { "zh": "精读笔记卡", "en": "Study Card" },
+      "icon": "list.bullet.rectangle",
+      "a2uiSurface": {
+        "action": "render",
+        "surfaceId": "paper_study_card",
+        "title": "论文精读选项",
+        "subtitle": "选定这轮重点，点确认后我直接按你的方式拆解本页论文",
+        "root": "root",
+        "components": [
+          {
+            "id": "root",
+            "component": "Column",
+            "children": ["focus_picker", "opt_highlights", "opt_math", "btn_row"]
+          },
+          {
+            "id": "focus_picker",
+            "component": "ChoicePicker",
+            "label": "最想弄懂哪个层面",
+            "value": { "path": "/study/focus" },
+            "options": [
+              { "value": "problem_and_method", "label": "痛点与核心办法（通俗直觉版）" },
+              { "value": "architecture_details", "label": "公式推导与实现细节" },
+              { "value": "experiments_and_limits", "label": "实验对比、前提假设与真实局限" },
+              { "value": "compare_tabs", "label": "对比已打开的同类论文标签页" }
+            ]
+          },
+          {
+            "id": "opt_highlights",
+            "component": "CheckBox",
+            "label": "同时在当前网页标出 3 处重点与批注",
+            "value": { "path": "/study/withHighlights" }
+          },
+          {
+            "id": "opt_math",
+            "component": "CheckBox",
+            "label": "附上可跳转的原文段落引用链接",
+            "value": { "path": "/study/withCitations" }
+          },
+          {
+            "id": "btn_row",
+            "component": "Row",
+            "children": ["submit_btn", "cancel_btn"]
+          },
+          {
+            "id": "submit_btn",
+            "component": "Button",
+            "label": "开始精读拆解",
+            "style": "primary",
+            "action": {
+              "name": "paper_study_plan",
+              "dismissOnSubmit": true,
+              "context": {
+                "focus": { "path": "/study/focus" },
+                "withHighlights": { "path": "/study/withHighlights" },
+                "withCitations": { "path": "/study/withCitations" }
+              }
+            }
+          },
+          {
+            "id": "cancel_btn",
+            "component": "Button",
+            "label": "关闭",
+            "style": "ghost",
+            "action": { "name": "dismiss" }
+          }
+        ],
+        "dataModel": {
+          "study": {
+            "focus": "problem_and_method",
+            "withHighlights": true,
+            "withCitations": true
+          }
+        }
+      },
+      "a2uiSurfaceEn": {
+        "action": "render",
+        "surfaceId": "paper_study_card",
+        "title": "Paper Study Options",
+        "subtitle": "Pick your focus and click Start to break down this paper.",
+        "root": "root",
+        "components": [
+          {
+            "id": "root",
+            "component": "Column",
+            "children": ["focus_picker", "opt_highlights", "opt_math", "btn_row"]
+          },
+          {
+            "id": "focus_picker",
+            "component": "ChoicePicker",
+            "label": "Focus area",
+            "value": { "path": "/study/focus" },
+            "options": [
+              { "value": "problem_and_method", "label": "Problem & core method (intuitive)" },
+              { "value": "architecture_details", "label": "Derivations & implementation details" },
+              { "value": "experiments_and_limits", "label": "Experiments, assumptions & real limits" },
+              { "value": "compare_tabs", "label": "Compare open paper tabs" }
+            ]
+          },
+          {
+            "id": "opt_highlights",
+            "component": "CheckBox",
+            "label": "Highlight 3 key insights on this page",
+            "value": { "path": "/study/withHighlights" }
+          },
+          {
+            "id": "opt_math",
+            "component": "CheckBox",
+            "label": "Include clickable paragraph citations",
+            "value": { "path": "/study/withCitations" }
+          },
+          {
+            "id": "btn_row",
+            "component": "Row",
+            "children": ["submit_btn", "cancel_btn"]
+          },
+          {
+            "id": "submit_btn",
+            "component": "Button",
+            "label": "Start Study Breakdown",
+            "style": "primary",
+            "action": {
+              "name": "paper_study_plan",
+              "dismissOnSubmit": true,
+              "context": {
+                "focus": { "path": "/study/focus" },
+                "withHighlights": { "path": "/study/withHighlights" },
+                "withCitations": { "path": "/study/withCitations" }
+              }
+            }
+          },
+          {
+            "id": "cancel_btn",
+            "component": "Button",
+            "label": "Close",
+            "style": "ghost",
+            "action": { "name": "dismiss" }
+          }
+        ],
+        "dataModel": {
+          "study": {
+            "focus": "problem_and_method",
+            "withHighlights": true,
+            "withCitations": true
+          }
+        }
+      }
+    },
+    {
+      "id": "pain-point",
+      "label": { "zh": "核心痛点与方法", "en": "Problem & Method" },
+      "icon": "cpu",
+      "prompt": {
+        "zh": "从第一性原理出发，直接讲清这篇论文在解决什么以前搞不定的痛点、它的核心办法妙在哪里、代价和限制是什么。",
+        "en": "Explain from first principles what concrete bottleneck this paper resolves, how the core method works, and what trade-offs remain."
+      }
+    },
+    {
+      "id": "highlight-key",
+      "label": { "zh": "网页标重点批注", "en": "Highlight Page" },
+      "icon": "square.and.pencil",
+      "prompt": {
+        "zh": "请先调用 safari_inspect_tab 核对段落 elementId，再用 safari_highlight_page 在当前论文页标出 3 到 4 处最值得精读的核心句子与通俗批注。",
+        "en": "Inspect the current paper blocks first, then apply 3 to 4 concise key-point highlights using safari_highlight_page."
+      }
+    }
+  ]
+}

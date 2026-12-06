@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.9.0
+
+### Highlights
+- **Pure Agent CLI Immersive Translate**:
+  - Viewport-first bilingual / replacement translation directly inside Safari (`safari_translate_page`) powered exclusively by your local Agent CLI — zero DeepL, Google Translate, or third-party API keys.
+  - 3-worker parallel pipeline backed by a warm ACP session pool for sub-second first-paragraph paint while scrolling natively.
+  - Defaults translation model to **Follow Active Chat Model** (`follow`), with one-click **Auto (Fastest / Cheapest)** (`auto`) and explicit model overrides in both the Translate menu and Settings.
+- **History & Closed-Tab Recovery with Strict Context Isolation**:
+  - Opening any entry in History or the Tabs popover automatically restores closed URLs in Safari and isolates page context per tab / native Tab Group so a previous tab never leaks into a fresh conversation.
+- **Unfocused Selection Sync & Native Responsiveness**:
+  - Selecting text in Safari automatically stages quotes in the sidebar without switching focus.
+  - Eliminated UI click lag across toolbar menus, backend switching, and composer actions via optimistic state updates and non-blocking async orchestration.
+  - Moved the inline **"Thinking…"** indicator directly beneath the user's message inside the transcript, vanishing the instant streamed reply text begins.
+- **Declarative JSON Site Packs & Bilingual Google A2UI v1.0**:
+  - Added 8 bundled schema-validated JSON Site Packs (`GitHub`, `arXiv / PDF`, `LeetCode`, `YouTube`, `Bilibili`, `Technical Docs`, `Developer Forums`, `Longform News`) plus hot-loading user packs under `~/Library/Application Support/SafariPi/SitePacks/`.
+  - Native SwiftUI Google A2UI v1.0 Study Cards, Quiz Cards, and Algorithm Coaches with full English & Chinese (`a2uiSurfaceEn`) definitions.
+- **Complete Full-Stack Localization (`English` / `简体中文` / `System Default`)**:
+  - Synchronized localization across the macOS menu bar, menu bar extra, docked sidebar, Settings (tilde-abbreviated binary paths), Site Packs, A2UI surfaces, webpage highlights/danmaku overlays, and explicit per-turn UI language directives to backends.
+- **Liquid Glass Branding & Launch Homepage**:
+  - Redesigned `SafaPi` macOS Liquid Glass icon (`website/icon-256.png`, `website/icon-512.png`, `website/favicon.svg`, bundled `.icns`).
+  - Rebuilt the homepage (`website/`) in an Obsidian Dark / Porcelain Light editorial layout featuring the 90s launch film, 5 interactive Retina captures, and `v0.9.0` universal DMG distribution.
+
 ## 0.8.0
 
 ### Highlights
@@ -21,6 +43,7 @@
   - Added Copy / Quote / Collapse actions (`复制 / 引用 / 折叠`) to user message bubbles alongside assistant bubbles.
   - Hid automatic `body:*` page context chips in regular user chat bubbles while preserving explicit quotes and diagnostics view.
   - Updated assistant transcript labels from `Pi` to `SafaPi` and added tasteful emoji formatting guidance in system prompts.
+  - Added live-switchable **English / 简体中文 / System Default** interface localization across the SwiftUI sidebar, Settings, offline `WKWebView` transcript, webpage selection pill, highlights overlay, and intro prompts, alongside streamlined 4-card Settings, Safari-matched favicon backing, and non-blocking backend switching.
 - **Portable Public Search**:
   - `web_search` and `web_read` now support direct HTTPS calls via `EXA_API_KEY` / `BRAVE_API_KEY` as well as optional `SAFAPI_SEARCH_HELPER`.
 

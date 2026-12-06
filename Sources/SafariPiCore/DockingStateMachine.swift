@@ -28,6 +28,7 @@ public struct DockingStateInput: Equatable, Sendable {
     public var hasTrackedSafariWindow: Bool
     public var isTrackedWindowMinimized: Bool
     public var placementMode: DockPlacementMode
+    public var allowStandaloneWithoutSafariWindow: Bool
 
     public init(
         isPanelEnabled: Bool,
@@ -38,7 +39,8 @@ public struct DockingStateInput: Equatable, Sendable {
         isSafariHidden: Bool,
         hasTrackedSafariWindow: Bool,
         isTrackedWindowMinimized: Bool,
-        placementMode: DockPlacementMode
+        placementMode: DockPlacementMode,
+        allowStandaloneWithoutSafariWindow: Bool = true
     ) {
         self.isPanelEnabled = isPanelEnabled
         self.autoAttachWhenSafariActivates = autoAttachWhenSafariActivates
@@ -49,6 +51,7 @@ public struct DockingStateInput: Equatable, Sendable {
         self.hasTrackedSafariWindow = hasTrackedSafariWindow
         self.isTrackedWindowMinimized = isTrackedWindowMinimized
         self.placementMode = placementMode
+        self.allowStandaloneWithoutSafariWindow = allowStandaloneWithoutSafariWindow
     }
 }
 
@@ -76,6 +79,12 @@ public enum DockingStateMachine {
         if input.isPinnedOnTop {
             let action: PanelOrderAction = input.frontmostApp == .safariPi ? .makeKeyAndFront : .orderAboveSafari
             return PanelPresentation(isVisible: true, windowLevel: .floating, orderAction: action)
+        }
+
+        // Once docked to a real Safari window, closing all Safari windows or quitting Safari
+        // automatically hides the sidecar panel (even if macOS activates SafaPi as Safari closes).
+        if !input.allowStandaloneWithoutSafariWindow && (!input.isSafariRunning || !input.hasTrackedSafariWindow) {
+            return PanelPresentation(isVisible: false, windowLevel: .normal, orderAction: .orderOut)
         }
 
         let isOverlay = input.placementMode == .fullScreenOverlay || input.placementMode == .narrowOverlay

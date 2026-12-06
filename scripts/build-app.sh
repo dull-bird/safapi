@@ -61,6 +61,9 @@ cp "$ROOT_DIR"/Resources/safari-* "$APP_BUNDLE/Contents/Resources/"
 cp "$ROOT_DIR/Resources/third-party-notices.txt" "$APP_BUNDLE/Contents/Resources/"
 python3 "$ROOT_DIR/scripts/check-renderer-assets.py"
 cp -R "$ROOT_DIR/Resources/Markdown" "$APP_BUNDLE/Contents/Resources/Markdown"
+cp -R "$ROOT_DIR/Resources/SitePacks" "$APP_BUNDLE/Contents/Resources/SitePacks"
+chmod 755 "$APP_BUNDLE/Contents/Resources/SitePacks"
+chmod 644 "$APP_BUNDLE/Contents/Resources/SitePacks"/*
 ICON_WORK="$(mktemp -d "$ROOT_DIR/dist/.safapi-icon.XXXXXX")"
 trap 'rm -rf "$ICON_WORK"' EXIT
 swift "$ROOT_DIR/scripts/make-icon.swift" "$ICON_WORK/SafaPi.iconset"

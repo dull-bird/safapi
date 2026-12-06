@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "discussion",
+  "version": "1.0.0",
+  "name": {
+    "zh": "问答与社区讨论",
+    "en": "Q&A & Discussions"
+  },
+  "description": {
+    "zh": "提炼社区讨论的核心共识、有效解法与反驳观点，并严格区分未展开楼层。",
+    "en": "Distills consensus, working solutions, and trade-offs across visible Q&A threads."
+  },
+  "author": "SafaPi",
+  "priority": 50,
+  "category": "discussion",
+  "match": {
+    "hosts": ["stackoverflow.com", "stackexchange.com", "reddit.com", "news.ycombinator.com", "v2ex.com", "zhihu.com"],
+    "excludePathPatterns": ["^/search(?:/|$)"]
+  },
+  "proactive": {
+    "introGuidance": {
+      "zh": "直接提炼大家在争的真实核心问题，以及目前已看到的内容里最有实操价值的解法共识与分歧在哪；未展开评论明确留白。",
+      "en": "Summarize the actual core dispute and the highest-signal visible consensus or disagreement without guessing collapsed replies."
+    },
+    "highlightGuidance": {
+      "zh": "优先标出被验证有效的关键前提、取舍条件或高信号反驳观点。",
+      "en": "Highlight verified constraints, practical fixes, or high-signal counterarguments."
+    }
+  },
+  "quickActions": [
+    {
+      "id": "consensus",
+      "label": { "zh": "提炼共识与分歧", "en": "Consensus & Split" },
+      "icon": "arrow.left.arrow.right",
+      "prompt": {
+        "zh": "帮我按目前真正看到的回答，整理出主流共识做法、反对者指出的限制条件、以及哪条线索最值得信。",
+        "en": "Separate visible majority consensus, key caveats raised in replies, and the strongest evidence-backed answers."
+      }
+    },
+    {
+      "id": "verify-claim",
+      "label": { "zh": "交叉核验关键说法", "en": "Fact-Check Claim" },
+      "icon": "magnifyingglass",
+      "prompt": {
+        "zh": "针对当前讨论里最关键的一个技术或事实判断，用 web_search 找一两个一手文档或官方来源帮我核对真伪。",
+        "en": "Verify the key technical or factual claim on this thread using web_search against primary documentation."
+      }
+    }
+  ]
+}

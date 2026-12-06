@@ -94,4 +94,51 @@ struct ProactiveLearningTests {
         #expect(restored.entries.count == 1 && restored.entries[0].plainText == "A real introduction")
         #expect(restored.entries[0].isVisible(showDiagnostics: false))
     }
+
+    @Test func reloadUpsertReplacesLoneIntroOrPreservesExistingChatHistory() {
+        var introOnly = PiChatTranscript()
+        introOnly.upsertPreparedAssistant(
+            text: "First summary",
+            model: "Selected",
+            id: "intro-1",
+            sourceTitle: "Article",
+            sourceURL: "https://example.org/post",
+            replaceExistingForSameURL: true
+        )
+        introOnly.upsertPreparedAssistant(
+            text: "Reloaded summary",
+            model: "Selected",
+            id: "intro-2",
+            sourceTitle: "Article",
+            sourceURL: "https://example.org/post",
+            replaceExistingForSameURL: true
+        )
+        #expect(introOnly.entries.count == 1)
+        #expect(introOnly.entries[0].plainText == "Reloaded summary")
+
+        var withHistory = PiChatTranscript()
+        withHistory.upsertPreparedAssistant(
+            text: "Original summary",
+            model: "Selected",
+            id: "intro-a",
+            sourceTitle: "Article",
+            sourceURL: "https://example.org/post",
+            replaceExistingForSameURL: true
+        )
+        withHistory.appendLocalUserMessage(displayText: "Why does this matter?")
+        withHistory.apply(.messageEnd(PiWireMessage(role: "assistant", text: "Because of caching.", blocks: [.text("Because of caching.")], stopReason: "stop")))
+        withHistory.upsertPreparedAssistant(
+            text: "Reloaded summary after chat",
+            model: "Selected",
+            id: "intro-b",
+            sourceTitle: "Article",
+            sourceURL: "https://example.org/post",
+            replaceExistingForSameURL: true
+        )
+        #expect(withHistory.entries.count == 4)
+        #expect(withHistory.entries[0].plainText == "Original summary")
+        #expect(withHistory.entries[1].plainText == "Why does this matter?")
+        #expect(withHistory.entries[2].plainText == "Because of caching.")
+        #expect(withHistory.entries[3].plainText == "Reloaded summary after chat")
+    }
 }

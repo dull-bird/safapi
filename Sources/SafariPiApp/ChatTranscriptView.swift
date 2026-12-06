@@ -32,19 +32,25 @@ struct ChatTranscriptPayload: Encodable, Equatable {
     var scopeKey: String
     var fontSize: Double
     var fontFamily: String
+    var language: String = "zh"
     var showProcessRecords: Bool
     var entries: [Entry]
+    var emptyMessage: String? = nil
     var emptyWarning: String?
+    var liveActivity: String? = nil
     var historyPage: Int
     var historyPageCount: Int
 
     @MainActor init(transcript: PiChatTranscript, scopeKey: String, fontSize: Double, fontFamily: InterfaceFontFamily,
-         showProcessRecords: Bool, collapsed: Set<String>, emptyWarning: String?, cache: TranscriptPresentationCache? = nil, page: Int = 0) {
+         language: String = "zh", showProcessRecords: Bool, collapsed: Set<String>, emptyMessage: String? = nil, emptyWarning: String?, liveActivity: String? = nil, cache: TranscriptPresentationCache? = nil, page: Int = 0) {
         self.scopeKey = scopeKey
         self.fontSize = ChatTypography.clamp(fontSize)
         self.fontFamily = fontFamily.cssFontFamily
+        self.language = language
         self.showProcessRecords = showProcessRecords
+        self.emptyMessage = emptyMessage
         self.emptyWarning = emptyWarning
+        self.liveActivity = liveActivity
         let allVisible = transcript.entries.filter { $0.isVisible(showDiagnostics: showProcessRecords) }
         historyPageCount = max(1, (allVisible.count + TranscriptTextBudget.maximumEntries - 1) / TranscriptTextBudget.maximumEntries)
         historyPage = min(max(0, page), historyPageCount - 1)
@@ -70,7 +76,7 @@ struct ChatTranscriptPayload: Encodable, Equatable {
             var failureBudget = min(4_000, textLimit / 3)
             let failures = entry.toolFailures.prefix(16).compactMap { block -> String? in
                 guard failureBudget > 0, case .toolCall(_, let name, _, let output, _, _, _) = block.kind else { return nil }
-                let value = budget.take(name + " 未完成：", limit: min(256, failureBudget))
+                let value = budget.take(name + (language == "en" ? " incomplete: " : " 未完成："), limit: min(256, failureBudget))
                 failureBudget -= value.utf8.count
                 let detail = budget.take(output, limit: min(720, failureBudget))
                 failureBudget -= detail.utf8.count
@@ -93,9 +99,12 @@ struct ChatTranscriptPayload: Encodable, Equatable {
                     guard processBudget > 0 else { budget.truncated = true; break }
                     let title: String, parts: [String]
                     switch block.kind {
-                    case .thinking(let text, _): title = "思考过程"; parts = [text]
+                    case .thinking(let text, _): title = language == "en" ? "Thinking" : "思考过程"; parts = [text]
                     case .toolCall(_, let name, let args, let output, let running, let failed, _):
-                        title = String(name.prefix(128)) + (running ? " 进行中" : failed ? " 未完成" : " 已完成"); parts = [args, "\n", output]
+                        let suffix = language == "en"
+                            ? (running ? " running" : failed ? " failed" : " done")
+                            : (running ? " 进行中" : failed ? " 未完成" : " 已完成")
+                        title = String(name.prefix(128)) + suffix; parts = [args, "\n", output]
                     case .text: continue
                     }
                     let heading = budget.take(title, limit: min(384, processBudget)); processBudget -= heading.utf8.count
@@ -136,16 +145,19 @@ struct ChatTranscriptView: View {
         VStack(spacing: 0) {
         if payload.historyPageCount > 1 {
             HStack {
-                Button("较早记录") { onHistoryPage(payload.historyPage + 1) }.disabled(payload.historyPage + 1 >= payload.historyPageCount)
-                Text("第 \(payload.historyPage + 1) / \(payload.historyPageCount) 段，完整消息可逐条复制").safapiFont(.small)
+                Button(payload.language == "en" ? "Older" : "较早记录") { onHistoryPage(payload.historyPage + 1) }.disabled(payload.historyPage + 1 >= payload.historyPageCount)
+                Text(payload.language == "en"
+                    ? "Page \(payload.historyPage + 1) / \(payload.historyPageCount) — full history remains copyable"
+                    : "第 \(payload.historyPage + 1) / \(payload.historyPageCount) 段，完整消息可逐条复制").safapiFont(.small)
                 Spacer()
-                Button("较近记录") { onHistoryPage(payload.historyPage - 1) }.disabled(payload.historyPage == 0)
-                Button("最近") { onHistoryPage(0) }.disabled(payload.historyPage == 0)
+                Button(payload.language == "en" ? "Newer" : "较近记录") { onHistoryPage(payload.historyPage - 1) }.disabled(payload.historyPage == 0)
+                Button(payload.language == "en" ? "Latest" : "最近") { onHistoryPage(0) }.disabled(payload.historyPage == 0)
             }.padding(.horizontal, 10).padding(.vertical, 4)
         }
         if failed {
             // A single selectable native text view remains scrollable across turns if WebKit fails.
-            TranscriptPlainText(text: payload.entries.map { ([$0.text, $0.markdown] + $0.toolFailures + [$0.errorMessage ?? ""]).filter { !$0.isEmpty }.joined(separator: "\n") + ($0.presentationTruncated ? "\n此条仅展示部分内容。" : "") }.joined(separator: "\n\n"),
+            let truncatedSuffix = payload.language == "en" ? "\nPartially shown here." : "\n此条仅展示部分内容。"
+            TranscriptPlainText(text: payload.entries.map { ([$0.text, $0.markdown] + $0.toolFailures + [$0.errorMessage ?? ""]).filter { !$0.isEmpty }.joined(separator: "\n") + ($0.presentationTruncated ? truncatedSuffix : "") }.joined(separator: "\n\n"),
                                 fontSize: CGFloat(payload.fontSize), fontFamily: payload.fontFamily)
         } else {
             TranscriptWebView(payload: payload, originals: originals, failed: $failed,
@@ -192,12 +204,14 @@ private struct TranscriptWebView: NSViewRepresentable {
         view.setValue(false, forKey: "drawsBackground")
         view.navigationDelegate = context.coordinator
         view.allowsBackForwardNavigationGestures = false
-        view.setAccessibilityLabel("对话内容，可跨消息选择并使用右侧横条跳转")
+        view.setAccessibilityLabel(payload.language == "en" ? "Conversation transcript with text selection and turn jump rail" : "对话内容，可跨消息选择并使用右侧横条跳转")
         context.coordinator.view = view
         view.load(URLRequest(url: URL(string: "safapi-render://app/index.html")!))
         return view
     }
     func updateNSView(_ view: WKWebView, context: Context) {
+        let label = payload.language == "en" ? "Conversation transcript with text selection and turn jump rail" : "对话内容，可跨消息选择并使用右侧横条跳转"
+        if view.accessibilityLabel() != label { view.setAccessibilityLabel(label) }
         context.coordinator.parent = self
         context.coordinator.schedule()
     }
@@ -219,7 +233,8 @@ private struct TranscriptWebView: NSViewRepresentable {
                 // Scope changes and newly appended messages render immediately; only in-place streaming deltas coalesce.
                 let sameScope = self.rendered?.scopeKey == self.parent.payload.scopeKey
                 let sameEntries = self.rendered?.entries.map(\.id) == self.parent.payload.entries.map(\.id)
-                if sameScope && sameEntries && self.parent.payload.entries.last?.isStreaming == true {
+                let sameActivity = self.rendered?.liveActivity == self.parent.payload.liveActivity
+                if sameScope && sameEntries && sameActivity && self.parent.payload.entries.last?.isStreaming == true {
                     do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
                 }
                 guard let view = self.view, !Task.isCancelled else { return }
