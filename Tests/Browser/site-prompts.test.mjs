@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   SITE_TYPES,
   classifyWebsite,
@@ -64,6 +65,7 @@ test('every site type produces distinct tailored prompt guidance and valid JSON 
     assert.deepEqual(Object.keys(parsed), ['intro', 'videoPrompts', 'pageHighlights', 'suggestedActions']);
     assert.ok(plain.includes('needsClarification'));
     assert.ok(plain.includes('绝不傻干活'));
+    assert.ok(plain.includes('safari_a2ui'));
     prompts.set(siteType, plain);
   }
   assert.notEqual(prompts.get('search'), prompts.get('paper'));
@@ -107,5 +109,13 @@ test('buildWebLearningSystemPrompt produces crisp English guidance and JSON sche
   assert.ok(prompt.includes('Output ONLY JSON matching:'));
   assert.ok(prompt.includes('Paper & Academic (paper)'));
   assert.ok(prompt.includes('pageHighlights'));
+  assert.ok(prompt.includes('safari_a2ui'));
   assert.ok(!/[\u4e00-\u9fff]/.test(prompt), 'English prompt should not contain Chinese instructions');
+});
+
+test('safari-system-prompt instructs proactive jargon-free safari_a2ui cards', () => {
+  const sysPrompt = readFileSync(new URL('../../Resources/safari-system-prompt.md', import.meta.url), 'utf8');
+  assert.ok(sysPrompt.includes('safari_a2ui'));
+  assert.ok(sysPrompt.includes('绝不要等用户主动提到'));
+  assert.ok(sysPrompt.includes('暴露“A2UI”'));
 });

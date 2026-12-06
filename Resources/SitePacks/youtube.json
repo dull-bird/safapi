@@ -27,8 +27,8 @@
       "en": "Ground explanations in available YouTube captions and [MM:SS] timestamps; use safari_seek_video when the user asks to jump."
     },
     "a2uiGuidance": {
-      "zh": "遇到语言精读或访谈视频，可用 safari_a2ui 输出重点词汇 CheckBox 清单或理解自测 ChoicePicker。",
-      "en": "For language or interview talks, consider safari_a2ui CheckBox lists or ChoicePicker checks."
+      "zh": "只要用户说“考考我”“检验理解”“帮我复习词汇/要点”或正在精读访谈/语言课程，无需用户提及任何特殊名词，直接主动调用 safari_a2ui 输出重点词汇 CheckBox 清单或 ChoicePicker 测验卡片（标题保持自然中文）。",
+      "en": "Proactively call safari_a2ui whenever the user asks to check comprehension, quiz them, or review key vocabulary/expressions—render ChoicePicker quizzes or CheckBox vocab checklists automatically without waiting for or mentioning 'A2UI'."
     }
   },
   "extract": {

@@ -221,8 +221,8 @@ export function buildWebLearningSystemPrompt({ siteType = 'general', includeHigh
       : '';
     const actionRules = `
 Next quick actions (suggestedActions):
-- Propose 2 to 3 likely next user intents grounded in this specific page ("label": 2-4 concise English words, no middle dots; "prompt": concrete instruction, 10-140 chars).
-- IMPORTANT: If an action drafts an email, reply, comment, or decision requiring the user's stance or unstated facts, set needsClarification to true and instruct the assistant to summarize context first and ask 2-3 short questions before drafting.`;
+- Propose 2 to 3 likely next user intents grounded in this specific page ("label": 2-4 concise natural English words without internal jargon like "A2UI" and no middle dots; "prompt": concrete instruction, 10-180 chars).
+- IMPORTANT: If an action drafts an email, reply, comment, or decision requiring the user's stance or unstated facts, set needsClarification to true and instruct the assistant to summarize context briefly first and proactively gather stance, tone, or key options with a compact interactive confirmation card (safari_a2ui) before drafting.`;
     const highlightRules = includeHighlights
       ? `
 Page highlights (pageHighlights):
@@ -261,8 +261,8 @@ Output ONLY JSON matching: ${schema}`;
 
   const actionRules = `
 下一步快捷选项（suggestedActions）：
-- 结合当前页面具体内容，猜测用户接下来最可能马上想做的 2 到 3 件事，生成按钮选项（label 为 2 到 10 个中文字的短动作名，例如“总结全文”“对比关键参数”“拆解核心方法”“撰写回复”，禁止出现“·”“•”；prompt 为点击后发给助手的具体指令，10 到 140 字）。
-- 重要（绝不傻干活）：如果某个选项涉及起草邮件/回复/评论/发言或依赖用户个人立场与未提供信息的决定，必须把 needsClarification 设为 true，且 prompt 里必须明确要求“先基于当前页简短概括背景，再向用户提出 2 到 3 个简短问题问清楚立场、要点或语气，等用户确认后再动笔，不要擅自编造完整成稿”。`;
+- 结合当前页面具体内容，猜测用户接下来最可能马上想做的 2 到 3 件事，生成自然易懂的按钮选项（label 为 2 到 10 个中文字的短动作名，例如“总结全文”“对比关键参数”“出两道题考我”“撰写回复”，禁止出现“·”“•”或“A2UI”等内部技术词；prompt 为点击后发给助手的具体指令，10 到 160 字）。
+- 重要（绝不傻干活）：如果某个选项涉及起草邮件/回复/评论/发言或依赖用户个人立场与未提供信息的决定，必须把 needsClarification 设为 true，且 prompt 里必须明确要求“先基于当前页简短概括背景，并主动调用 safari_a2ui 展示一张精简选项卡片让用户点选立场、要点或语气（不要逼用户回长段文字），确认后再动笔”。`;
 
   const highlightRules = includeHighlights
     ? `

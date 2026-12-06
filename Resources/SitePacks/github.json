@@ -27,8 +27,8 @@
       "en": "Highlight key configs, breaking changes, root causes, or environment constraints."
     },
     "a2uiGuidance": {
-      "zh": "审查 PR 或比较技术方案时，可按需用 safari_a2ui 生成包含风险 CheckBox 的审查确认卡。",
-      "en": "When reviewing PRs or trade-offs, use safari_a2ui CheckBox lists when interactive tracking is helpful."
+      "zh": "用户在审查 PR、权衡技术选型或准备起草 Issue/PR 回复时，不等用户主动要求卡片，直接用 safari_a2ui 展示风险 CheckBox 清单、方案 Tabs 或立场/语气确认卡（标题保持自然无术语）。",
+      "en": "Proactively use safari_a2ui during PR reviews, architecture trade-offs, or reply drafting preparation to render risk CheckBox lists, comparison Tabs, or stance ChoicePicker cards with natural jargon-free labels."
     }
   },
   "extract": {

@@ -285,7 +285,7 @@ export const SAFARI_TOOL_DEFS = [
     name: 'safari_a2ui',
     operation: 'a2ui',
     readOnly: false,
-    description: 'Render or update a declarative native SwiftUI A2UI v1.0 card in SafaPi sidebar (strict component catalog: Column, Row, Card, Tabs, List, Divider, Text, Badge, Button, TextField, CheckBox, ChoicePicker, Slider; zero HTML/JS). Pass either messages ([{createSurface}, {updateComponents}, {updateDataModel}, {deleteSurface}]) or shorthand {action:"render"|"update_data"|"delete", surfaceId, title, subtitle, root, components, dataModel, path}.',
+    description: 'Proactively render or update an interactive native SwiftUI card in SafaPi sidebar whenever clickable controls save the user typing or clarify choices better than plain text — e.g. comprehension quizzes ("quiz me" / "考考我" via ChoicePicker), multi-option clarifications before drafting or deep-diving (ChoicePicker/CheckBox/TextField), side-by-side comparisons (Tabs), actionable checklists (CheckBox), parameter tuning (Slider), or pre-fill form/mail review cards. Never wait for the user to mention "A2UI" and never put internal jargon like "A2UI" in user-facing titles. Skip for simple plain-text Q&A. Allowlisted components only: Column, Row, Card, Tabs, List, Divider, Text, Badge, Button, TextField, CheckBox, ChoicePicker, Slider (zero HTML/JS). Pass shorthand {action:"render"|"update_data"|"delete", surfaceId, title, subtitle, root, components, dataModel, path} or messages ([{createSurface}, {updateComponents}, {updateDataModel}, {deleteSurface}]).',
     inputSchema: {
       type: 'object',
       properties: {

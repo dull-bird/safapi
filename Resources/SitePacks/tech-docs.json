@@ -26,6 +26,10 @@
     "highlightGuidance": {
       "zh": "优先标出默认行为、必填参数与平台/并发/安全警告句（警告用 caution）。",
       "en": "Highlight crucial defaults, mandatory parameters, and caution warnings."
+    },
+    "a2uiGuidance": {
+      "zh": "遇到多套配置对比、接入检查步骤或需要用户选择使用场景/运行环境时，主动调用 safari_a2ui 展示方案 Tabs、接入核对 CheckBox 清单或参数 Slider，让用户点选代替来回追问。",
+      "en": "Proactively call safari_a2ui to offer environment ChoicePicker options, setup CheckBox checklists, or configuration comparison Tabs whenever structured choices save back-and-forth typing; never mention internal protocol names."
     }
   },
   "extract": {

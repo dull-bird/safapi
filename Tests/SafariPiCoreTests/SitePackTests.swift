@@ -24,6 +24,10 @@ struct SitePackTests {
             #expect(pack.source == .builtIn)
             #expect(!pack.name.text(for: .zh).isEmpty)
             #expect(!pack.name.text(for: .en).isEmpty)
+            let a2uiZh = pack.proactive?.a2uiGuidance?.text(for: .zh).trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let a2uiEn = pack.proactive?.a2uiGuidance?.text(for: .en).trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            #expect(!a2uiZh.isEmpty, "Missing zh proactive.a2uiGuidance in \(pack.id)")
+            #expect(!a2uiEn.isEmpty, "Missing en proactive.a2uiGuidance in \(pack.id)")
             for action in pack.quickActions {
                 #expect(PageIntentSuggestions.allowedIcons.contains(action.icon))
                 if let a2uiJSON = action.a2uiSurfaceJSON {

@@ -28,8 +28,8 @@
       "en": "Focus on Bilibili video cues, timestamps [MM:SS], chapters, and any verified creator teaching intent."
     },
     "a2uiGuidance": {
-      "zh": "用户希望测试理解或整理分段要点时，可以用 safari_a2ui 生成自测 ChoicePicker 或复习清单。",
-      "en": "When appropriate, offer interactive comprehension quizzes or key takeaway checklists with safari_a2ui."
+      "zh": "用户想自测听懂没有、整理课程复习要点或筛选关注片段时，不等用户点名，主动调用 safari_a2ui 生成可点选的 ChoicePicker 测验或 CheckBox 复习清单卡片（面向用户的标题不出现 A2UI 字样）。",
+      "en": "Proactively call safari_a2ui to build clickable ChoicePicker comprehension quizzes or CheckBox review checklists whenever the user asks to test understanding or organize study takeaways, without expecting or mentioning 'A2UI'."
     }
   },
   "extract": {

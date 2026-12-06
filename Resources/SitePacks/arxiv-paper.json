@@ -31,6 +31,10 @@
     "chatGuidance": {
       "zh": "这是学术论文或 PDF 页面。按需补充原文段落 citationURL 引用；推导公式用通俗直觉先行。",
       "en": "Include exact paragraph citationURL links when citing HTML blocks and lead mathematical explanations with intuition."
+    },
+    "a2uiGuidance": {
+      "zh": "用户问“讲了什么但不知道先看哪”、“帮我自测理解/复习这篇论文”或“对比几个方法/已打开论文标签”时，不等用户提及内部名词，主动调用 safari_a2ui 生成概念理解 ChoicePicker、论文对比 Tabs 或精读重点 CheckBox 卡片（卡片标题不出现 A2UI 字样）。",
+      "en": "Proactively call safari_a2ui without waiting for the user to mention 'A2UI' whenever they want a comprehension check (ChoicePicker), study depth picker, or paper/method comparison (Tabs); keep card titles natural and jargon-free."
     }
   },
   "extract": {

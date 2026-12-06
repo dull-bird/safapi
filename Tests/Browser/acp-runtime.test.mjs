@@ -396,7 +396,10 @@ test('safari-acp-runtime bridges ACP models, MCP tool calls, permission gating, 
     const capNotify = await waitFor(r => r.type === 'extension_ui_request' && r.method === 'notify' && r.message?.includes('safapi-capabilities/1'));
     const capPayload = JSON.parse(capNotify.message);
     assert.equal(capPayload.tools.length, 20);
-    assert.ok(capPayload.tools.some(t => t.name === 'safari_a2ui'));
+    const a2uiTool = capPayload.tools.find(t => t.name === 'safari_a2ui');
+    assert.ok(a2uiTool);
+    assert.ok(a2uiTool.description.includes('Proactively'));
+    assert.ok(a2uiTool.description.includes('Never wait for the user to mention "A2UI"'));
     assert.ok(capPayload.tools.some(t => t.name === 'safari_translate_page'));
 
     // Scope switch check

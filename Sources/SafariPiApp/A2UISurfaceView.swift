@@ -78,7 +78,7 @@ private struct A2UISurfaceCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 6) {
-                Label("A2UI", systemImage: "rectangle.3.group")
+                Label(L10n.t("互动", "Interactive", lang), systemImage: "rectangle.3.group")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(SafaPiTheme.accent)
                     .padding(.horizontal, 6)

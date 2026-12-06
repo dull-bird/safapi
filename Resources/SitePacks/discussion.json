@@ -25,6 +25,10 @@
     "highlightGuidance": {
       "zh": "优先标出被验证有效的关键前提、取舍条件或高信号反驳观点。",
       "en": "Highlight verified constraints, practical fixes, or high-signal counterarguments."
+    },
+    "a2uiGuidance": {
+      "zh": "用户在纠结“该选哪个方案”或要起草社区回复时，主动调用 safari_a2ui 生成正反方 Tabs 对比或态度/语气选择卡片；卡片用自然人话标题，不暴露内部工具术语。",
+      "en": "When the user weighs competing recommendations or prepares to reply, proactively call safari_a2ui with comparison Tabs or a stance/tone ChoicePicker card using natural jargon-free labels."
     }
   },
   "quickActions": [

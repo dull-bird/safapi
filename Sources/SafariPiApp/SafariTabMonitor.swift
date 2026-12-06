@@ -810,7 +810,7 @@ final class SafariTabMonitor: ObservableObject {
             awareness += "\n当前页面段落 citationURL（或视频章节与时间轴字幕）已随本轮消息直接附带；若已足够回答，请直接作答，无需再重复调用 safari_inspect_tab。"
         }
         if lang == .en {
-            awareness += "\n[SafaPi UI Language: English — respond in clear natural English by default unless the user writes in or requests another language. Format draft checklists, summaries, and A2UI labels in English.]"
+            awareness += "\n[SafaPi UI Language: English — respond in clear natural English by default unless the user writes in or requests another language. Format draft checklists, summaries, and interactive card labels in natural English without exposing internal protocol names like A2UI.]"
         }
         return (attachments, awareness)
     }

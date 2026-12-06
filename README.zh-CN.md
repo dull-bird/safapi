@@ -53,9 +53,9 @@
     </tr>
     <tr>
       <td valign="top">
-        <strong>2. 无焦点划词同步 &amp; Google A2UI v1.0 交互卡</strong><br><br>
-        在 Safari 中拖选正文无需切回侧栏焦点即自动同步；Agent 通过原生 SwiftUI 渲染测验、清单或对比卡，零 HTML 与脚本注入。<br><br>
-        <em>使用方式：</em>直接在网页拖选片段，点击输入框上方的站点包快捷按钮（如<strong>精读笔记卡</strong>），或提问让 Agent 调用 <code>safari_a2ui</code> 生成交互卡片。
+        <strong>2. 无焦点划词同步 &amp; 主动式原生交互卡片</strong><br><br>
+        在 Safari 中拖选正文无需切回侧栏焦点即自动同步。你只需自然说出“考考我”“帮我对比方案”或“起草回复”，无需了解任何技术名词，Agent 就会主动用原生 SwiftUI 渲染点选卡片（底层由 Google A2UI v1.0 驱动，零 HTML 与脚本注入）。<br><br>
+        <em>使用方式：</em>在网页拖选文本直接提需求，或一键点击输入框上方的<strong>精读笔记卡</strong>等站点包按钮即可。
       </td>
       <td valign="top">
         <img src="website/media/shot-selection-a2ui.jpg" width="100%" alt="无焦点网页划词即时同步与 Google A2UI 原生学习卡片">
@@ -96,12 +96,12 @@
 
 ---
 
-## Google A2UI v1.0：原理与使用方式
+## Google A2UI v1.0：无需记术语，Agent 主动呈现原生交互卡片
 
-五大已支持的本机 CLI 均可调用 `safari_a2ui`，在侧栏内由 AppKit / SwiftUI 原生渲染交互控件（`ChoicePicker`、`CheckBox`、`TextField`、`Slider`、`Tabs`、`Card`、`Button`），全程不执行 HTML 或外部脚本：
+普通用户根本不需要知道什么叫“A2UI”，更不该被迫输入指令术语才能触发卡片。SafaPi 把主动触发策略写进了系统提示词、工具契约和全部 **8 套内置站点包**——只要“点选比打字更省力”，Agent 就会自己判断并用 `safari_a2ui` 在侧栏生成原生 AppKit / SwiftUI 控件（`ChoicePicker`、`CheckBox`、`TextField`、`Slider`、`Tabs`、`Card`、`Button`），全程不执行任何 HTML 或脚本：
 
-- **用法一：站点包快捷按钮一键呼出**——在 arXiv 论文页点击输入区上方的**精读笔记卡**，或在 LeetCode 页点击**刷题指导卡**，按需勾选拆解方向、网页高亮与段落引用。
-- **用法二：对任意网页或划选文本按需生成**——在 Safari 里划选一段正文，在侧栏发问*“用 A2UI 做一个互动小测验 / 学习清单 / 方案对比表”*，点击卡片按钮后选择结果会以结构化 JSON 直接回传下一轮对话。
+- **自然对话即自动触发**：在 Safari 划选段落或打开页面后，只要按平时说话习惯提出*“考考我”*、*“帮我起草一封回复”*、*“对比这几个方案”*或*“整理复习清单”*，助手便会主动弹出单选测验、立场语气确认卡或对比标签页；点选确认后，选择结果会以结构化 JSON 直接回传下一轮对话。
+- **站点包快捷入口一键直达**：在 arXiv 论文页点击输入区上方的**精读笔记卡**，或在 LeetCode 题目页点击**刷题教练卡**，一秒勾选拆解重点、网页高亮与防剧透提示粒度。
 
 ---
 

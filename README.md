@@ -53,9 +53,9 @@
     </tr>
     <tr>
       <td valign="top">
-        <strong>2. Unfocused Selection Sync &amp; Google A2UI v1.0</strong><br><br>
-        Highlight text in Safari without switching focus and see it stage immediately; launch native SwiftUI study quizzes, checklists, or comparison cards without HTML or script hacks.<br><br>
-        <em>How to use:</em> Select any passage in Safari, click a Site Pack pill (e.g. <strong>Study Card</strong>) or ask the assistant to build an interactive A2UI quiz via <code>safari_a2ui</code>.
+        <strong>2. Unfocused Selection Sync &amp; Proactive Interactive Cards</strong><br><br>
+        Highlight text in Safari without switching focus and see it stage immediately. Ask naturally to quiz yourself, compare choices, or draft a reply — SafaPi proactively renders clickable SwiftUI controls (powered under the hood by Google A2UI v1.0) with zero HTML/JS hacks.<br><br>
+        <em>How to use:</em> Select any passage and talk naturally (e.g. <em>"Quiz me on this"</em> or <em>"Help me reply"</em>), or click a Site Pack card button like <strong>Study Card</strong> — no technical keywords needed.
       </td>
       <td valign="top">
         <img src="website/media/shot-selection-a2ui.jpg" width="100%" alt="Instant unfocused selection sync and native Google A2UI quiz card">
@@ -96,12 +96,12 @@
 
 ---
 
-## Google A2UI v1.0: How It Works & How to Use
+## Google A2UI v1.0: Proactive, Zero-Jargon Native UI
 
-Any connected CLI (`AGY`, `Pi`, `Claude Code`, `Codex`, `Kimi CLI`) can invoke `safari_a2ui` to render real SwiftUI controls (`ChoicePicker`, `CheckBox`, `TextField`, `Slider`, `Tabs`, `Card`, `Button`) inside the sidebar with zero HTML or arbitrary script injection:
+Ordinary users shouldn't have to know what "A2UI" is or ask for UI components by name. SafaPi embeds proactive `safari_a2ui` triggers directly into its system prompt, MCP/Pi tool contracts, and all **8 built-in Site Packs** so interactive cards appear automatically whenever clicking beats typing — powered under the hood by Google's open declarative **A2UI v1.0** protocol (`ChoicePicker`, `CheckBox`, `TextField`, `Slider`, `Tabs`, `Card`, `Button`) in native AppKit / SwiftUI with zero HTML or script injection:
 
-- **Way 1 — One-Click Site Pack Cards**: Open an arXiv paper (`Study Card`) or LeetCode problem (`Coach Card`) and click the quick-action pill above the composer to configure focus areas, highlights, or step hints.
-- **Way 2 — Ask on Any Page or Selection**: Select a passage in Safari (auto-syncs without losing focus) and ask *"Turn this into an interactive A2UI quiz / study checklist / comparison card"*. Clicking options feeds structured JSON directly into your next turn.
+- **Proactive When You Talk Naturally**: Highlight a passage and say *"Quiz me on this"*, *"Compare these approaches"*, *"Make a study checklist"*, or *"Draft a reply"* — the agent automatically renders clickable quizzes, stance/tone pickers, comparison tabs, or editable draft review cards, and sends your choices straight back into the conversation as structured JSON.
+- **One-Click Site Pack Starter Cards**: Open an arXiv paper (`Study Card`) or LeetCode problem (`Coach Card`) and click the quick-action pill above the composer to configure focus areas, highlights, or spoiler-free hint depth right away.
 
 ---
 
