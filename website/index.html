@@ -4,16 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SafaPi v0.9.0 — Native AI Workspace for Safari on macOS</title>
-  <meta name="description" content="Keep Safari's native speed, Keychain, Passkeys, and battery life while adding a plugin-free AI platform. Immersive Agent CLI translation, native Google A2UI cards, Declarative JSON Site Packs, and 5 local CLIs.">
+  <meta name="description" content="Keep Safari's native speed, Keychain, Passkeys, and battery life while adding a plugin-free AI platform. Pure Agent CLI immersive translate, native Google A2UI v1.0 cards, Declarative JSON Site Packs, and 5 local CLIs.">
   <link rel="canonical" href="https://dull-bird.github.io/safapi/">
   <meta property="og:title" content="SafaPi v0.9.0 — Native AI Workspace for Safari on macOS">
-  <meta property="og:description" content="Keep Safari's native speed. Give it a real AI platform. Plugin-free SwiftUI sidebar with pure Agent CLI translate, A2UI v1.0 cards, and 5 local CLIs.">
+  <meta property="og:description" content="Keep Safari's native speed. Give it a real AI platform. Plugin-free SwiftUI sidebar with pure Agent CLI translate, Google A2UI v1.0 cards, and 5 local CLIs.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://dull-bird.github.io/safapi/">
   <meta property="og:image" content="https://dull-bird.github.io/safapi/demo-poster.jpg">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="SafaPi v0.9.0 — Keep Safari's Native Speed. Give It a Real AI Platform.">
-  <meta name="twitter:description" content="Plugin-free macOS AI companion docked beside Safari. Pure Agent CLI translate, native A2UI cards, Site Packs, and fail-closed MCP permissions.">
+  <meta name="twitter:description" content="Plugin-free macOS AI companion docked beside Safari. Pure Agent CLI translate, native Google A2UI cards, Site Packs, and fail-closed MCP permissions.">
   <meta name="twitter:image" content="https://dull-bird.github.io/safapi/demo-poster.jpg">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="icon" type="image/png" sizes="256x256" href="icon-256.png">
@@ -42,9 +42,10 @@
       </a>
 
       <nav class="nav-links" aria-label="Primary Navigation">
-        <a href="#why" data-i18n="navWhy">Why SafaPi</a>
         <a href="#showcase" data-i18n="navShowcase">Showcase</a>
-        <a href="#features" data-i18n="navFeatures">Features</a>
+        <a href="#a2ui" data-i18n="navA2UI">A2UI</a>
+        <a href="#why" data-i18n="navWhy">Why SafaPi</a>
+        <a href="#features" data-i18n="navFeatures">Workflows</a>
         <a href="#site-packs" data-i18n="navSitePacks">Site Packs</a>
         <a href="#backends" data-i18n="navBackends">Backends</a>
         <a href="#security" data-i18n="navSecurity">Security</a>
@@ -56,7 +57,7 @@
             <circle cx="12" cy="12" r="4"></circle>
             <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
           </svg>
-          <svg id="theme-icon-moon" class="svg-icon" viewBox="0 0 24 24" aria-hidden="true" hidden>
+          <svg id="theme-icon-moon" class="svg-icon is-hidden" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
           </svg>
         </button>
@@ -76,7 +77,7 @@
     <section class="hero">
       <div class="container hero-inner">
         <div class="hero-icon-wrap" aria-hidden="true">
-          <img class="hero-icon" src="icon-512.png" alt="" width="76" height="76">
+          <img class="hero-icon" src="icon-512.png" alt="" width="84" height="84">
         </div>
 
         <div class="eyebrow">
@@ -127,7 +128,7 @@
                 <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
                 <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
               </svg>
-              <svg id="copy-icon-done" class="svg-icon" viewBox="0 0 24 24" aria-hidden="true" hidden>
+              <svg id="copy-icon-done" class="svg-icon is-hidden" viewBox="0 0 24 24" aria-hidden="true">
                 <polyline points="20 6 9 17 4 12"></polyline>
               </svg>
               <span id="copy-btn-label" data-i18n="copyCmd">Copy</span>
@@ -149,7 +150,7 @@
     </section>
 
     <!-- 2. Real Media Showcase -->
-    <section class="section showcase-section" id="showcase">
+    <section class="section" id="showcase">
       <div class="container">
         <div class="section-head">
           <span class="section-kicker" data-i18n="showcaseKicker">00 / LIVE PRODUCT SHOWCASE</span>
@@ -172,7 +173,6 @@
           </div>
         </div>
 
-        <!-- 5-Tab Retina Screenshot Switcher -->
         <div class="shots-wrap">
           <div class="shots-toolbar">
             <div class="shot-tabs" role="tablist" aria-label="Retina product screenshots">
@@ -209,11 +209,72 @@
       </div>
     </section>
 
-    <!-- 3. Why SafaPi 3-Pillar Thesis -->
+    <!-- 3. Dedicated Google A2UI v1.0 Spotlight -->
+    <section class="section alt-surface" id="a2ui">
+      <div class="container">
+        <div class="section-head">
+          <span class="section-kicker" data-i18n="a2uiKicker">01 / GOOGLE A2UI v1.0 INTERACTIVE CARDS</span>
+          <h2 data-i18n="a2uiTitle">Agents build native SwiftUI controls — zero HTML hacks.</h2>
+          <p data-i18n="a2uiSub">Instead of walls of markdown or brittle injected popups, any connected CLI can render native Google A2UI v1.0 cards directly inside the sidebar.</p>
+        </div>
+
+        <div class="a2ui-grid">
+          <div class="a2ui-shot-card">
+            <button class="shot-image-btn open-shot-btn" data-shot-index="1" type="button" aria-label="Inspect Selection and A2UI Study Quiz screenshot">
+              <img src="media/shot-selection-a2ui.jpg" alt="Native Google A2UI Study Quiz card rendered in SwiftUI beside Safari" loading="lazy">
+            </button>
+            <div class="a2ui-shot-bar">
+              <span data-i18n="a2uiShotCaption">Interactive Study Quiz rendered natively inside SwiftUI from a Safari selection.</span>
+              <span class="frame-badge">A2UI v1.0</span>
+            </div>
+          </div>
+
+          <div>
+            <div class="a2ui-steps">
+              <div class="a2ui-step">
+                <span class="step-num">01</span>
+                <div>
+                  <h3 data-i18n="a2uiStep1Title">Launch with one click from built-in Site Packs</h3>
+                  <p data-i18n="a2uiStep1Desc">Open an arXiv paper or LeetCode problem and click quick actions like "Study Card" or "Coach Card" above the composer to configure focus areas, highlights, or step hints.</p>
+                </div>
+              </div>
+              <div class="a2ui-step">
+                <span class="step-num">02</span>
+                <div>
+                  <h3 data-i18n="a2uiStep2Title">Ask on any webpage or selected passage</h3>
+                  <p data-i18n="a2uiStep2Desc">Highlight text in Safari (synced automatically without switching focus) and type "Make an A2UI quiz / checklist / comparison card from this" to generate bespoke controls on demand.</p>
+                </div>
+              </div>
+              <div class="a2ui-step">
+                <span class="step-num">03</span>
+                <div>
+                  <h3 data-i18n="a2uiStep3Title">Native SwiftUI state feeds straight back</h3>
+                  <p data-i18n="a2uiStep3Desc">Pick choices, toggle checkboxes, or edit fields in real AppKit/SwiftUI views; submitting sends structured JSON choices back into your conversation without HTML/JS evaluation.</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="a2ui-catalog" aria-label="Supported A2UI Components">
+              <span class="component-pill">Column</span>
+              <span class="component-pill">Row</span>
+              <span class="component-pill">Card</span>
+              <span class="component-pill">Tabs</span>
+              <span class="component-pill">ChoicePicker</span>
+              <span class="component-pill">CheckBox</span>
+              <span class="component-pill">Slider</span>
+              <span class="component-pill">TextField</span>
+              <span class="component-pill">Button</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Why SafaPi 3-Pillar Thesis -->
     <section class="section" id="why">
       <div class="container">
         <div class="section-head">
-          <span class="section-kicker" data-i18n="whyKicker">01 / DESIGN THESIS</span>
+          <span class="section-kicker" data-i18n="whyKicker">02 / DESIGN THESIS</span>
           <h2 data-i18n="whyTitle">Why SafaPi exists.</h2>
           <p data-i18n="whySub">You shouldn't have to trade Apple's best-engineered browser for a multi-gigabyte Chromium shell just to get serious AI workflows.</p>
         </div>
@@ -233,76 +294,118 @@
 
           <article class="pillar-card">
             <span class="pillar-index">03 / ZERO-EXTENSION ARCHITECTURE</span>
-            <h3 data-i18n="p3Title">A 100% plugin-free, customizable native platform</h3>
+            <h3 data-i18n="p3Title">A plugin-free, customizable native platform</h3>
             <p data-i18n="p3Desc">No .appex Safari extension bundles, no App Group containers, and no store approval lock-in. Driven directly by native SwiftUI, Accessibility, Apple Events, and bounded DOM contracts.</p>
           </article>
         </div>
       </div>
     </section>
 
-    <!-- 4. Core Capabilities Deep-Dive -->
+    <!-- 5. Visual 5-Workflow Showcase Grid -->
     <section class="section alt-surface" id="features">
       <div class="container">
         <div class="section-head">
-          <span class="section-kicker" data-i18n="featKicker">02 / CORE CAPABILITIES</span>
-          <h2 data-i18n="featTitle">Engineered in v0.9.0 for speed, clarity & context hygiene.</h2>
-          <p data-i18n="featSub">Every interaction from translation concurrency to inline thinking indicators is tuned so the sidebar feels like part of macOS itself.</p>
+          <span class="section-kicker" data-i18n="featKicker">03 / WORKFLOWS IN ACTION</span>
+          <h2 data-i18n="featTitle">Translate, annotate, watch, draft & customize — visually verified.</h2>
+          <p data-i18n="featSub">Every major workflow in SafaPi v0.9.0 pairs native macOS ergonomics with direct Agent CLI execution. Click any preview to inspect full resolution.</p>
         </div>
 
-        <div class="bento-grid">
-          <article class="bento-card">
-            <div class="card-icon-row">
-              <svg class="svg-icon accent" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"></path>
-              </svg>
-              <span class="bento-tag" data-i18n="f1Tag">Immersive Translate</span>
+        <div class="workflows-grid">
+          <article class="workflow-card workflow-lead">
+            <button class="workflow-media open-shot-btn" data-shot-index="0" type="button" aria-label="Inspect Immersive Translate screenshot">
+              <img src="media/shot-immersive-translate.jpg" alt="Pure Agent CLI Immersive Translate running inside Safari" loading="lazy">
+            </button>
+            <div class="workflow-body">
+              <div class="card-icon-row">
+                <svg class="svg-icon accent" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"></path>
+                </svg>
+                <span class="bento-tag" data-i18n="w1Tag">Pure Agent CLI Immersive Translate</span>
+              </div>
+              <h3 data-i18n="w1Title">Viewport-first bilingual & replacement translation with zero extra API keys</h3>
+              <p data-i18n="w1Desc">Translates what you are reading first through a 3-worker warm ACP session pool powered directly by your local Agent CLI — zero DeepL or Google Translate accounts needed. Follows your active chat model by default, with one-click Auto (Fastest/Cheapest) or per-model overrides.</p>
+              <div class="howto-note" data-i18n="w1Howto">How to use: Open the Translate menu in the sidebar header -> pick Bilingual Translate or Replace Original Text (or click Restore Original anytime).</div>
             </div>
-            <h3 data-i18n="f1Title">Pure Agent CLI Bilingual Translation</h3>
-            <p data-i18n="f1Desc">Translates visible viewport paragraphs first with a 3-worker warm ACP session pool — zero external DeepL or Google Translate API keys required. Matches your active chat model by default, with instant Auto (Fastest/Cheapest) or per-model overrides.</p>
           </article>
 
-          <article class="bento-card">
-            <div class="card-icon-row">
-              <svg class="svg-icon accent" viewBox="0 0 24 24" aria-hidden="true">
-                <rect x="3" y="3" width="18" height="18" rx="2"></rect>
-                <path d="M3 9h18M9 21V9"></path>
-              </svg>
-              <span class="bento-tag" data-i18n="f2Tag">Google A2UI v1.0</span>
+          <article class="workflow-card">
+            <button class="workflow-media open-shot-btn" data-shot-index="1" type="button" aria-label="Inspect Selection and Context Isolation screenshot">
+              <img src="media/shot-selection-a2ui.jpg" alt="Unfocused Safari selection sync and A2UI Study Quiz card" loading="lazy">
+            </button>
+            <div class="workflow-body">
+              <div class="card-icon-row">
+                <svg class="svg-icon accent" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+                </svg>
+                <span class="bento-tag" data-i18n="w2Tag">Unfocused Selection & Context Isolation</span>
+              </div>
+              <h3 data-i18n="w2Title">Instant quote sync, isolated history recovery & inline thinking state</h3>
+              <p data-i18n="w2Desc">Highlight text in Safari without moving window focus and see it staged right away. Opening history entries or closed tabs reopens the exact source URL cleanly without mixing previous page chats, while "Thinking…" appears beneath your prompt and vanishes when reply text streams.</p>
+              <div class="howto-note" data-i18n="w2Howto">How to use: Select text in Safari (or click π Add to SafaPi), press Enter, and click any saved conversation in History to restore its exact tab.</div>
             </div>
-            <h3 data-i18n="f2Title">Native SwiftUI Interactive Cards</h3>
-            <p data-i18n="f2Desc">Agents render structured study plans, comprehension quizzes, checklists, and algorithm coaches directly as native SwiftUI controls — zero sandboxed HTML forms or flaky overlays.</p>
           </article>
 
-          <article class="bento-card">
-            <div class="card-icon-row">
-              <svg class="svg-icon accent" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
-              </svg>
-              <span class="bento-tag" data-i18n="f3Tag">Focus & Context</span>
+          <article class="workflow-card">
+            <button class="workflow-media open-shot-btn" data-shot-index="2" type="button" aria-label="Inspect Video Chapters screenshot">
+              <img src="media/shot-youtube-chapters.jpg" alt="YouTube video chapters and local AI danmaku sidebar" loading="lazy">
+            </button>
+            <div class="workflow-body">
+              <div class="card-icon-row">
+                <svg class="svg-icon accent" viewBox="0 0 24 24" aria-hidden="true">
+                  <polygon points="5 3 19 12 5 21 5 3"></polygon>
+                </svg>
+                <span class="bento-tag" data-i18n="w3Tag">YouTube & Bilibili Video Companion</span>
+              </div>
+              <h3 data-i18n="w3Title">Clickable video chapters, caption inspection & local AI danmaku</h3>
+              <p data-i18n="w3Desc">Recognizes active lecture playback automatically to build timestamped chapters you can seek with one click, inspect original subtitles, and overlay spoiler-free local Shadow DOM danmaku comments — never posts to any website.</p>
+              <div class="howto-note" data-i18n="w3Howto">How to use: Play a YouTube or Bilibili video, then click Chapter Breakdown or ask about any timestamp.</div>
             </div>
-            <h3 data-i18n="f3Title">Unfocused Selection Sync & Isolated History</h3>
-            <p data-i18n="f3Desc">Highlight text in Safari without clicking into the sidebar and it stages instantly. Opening history entries or closed tabs reopens the exact source URL cleanly without ever leaking a previous page's context, while the thinking indicator sits right under your message and vanishes once reply text streams.</p>
           </article>
 
-          <article class="bento-card">
-            <div class="card-icon-row">
-              <svg class="svg-icon accent" viewBox="0 0 24 24" aria-hidden="true">
-                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
-              </svg>
-              <span class="bento-tag" data-i18n="f4Tag">Native Performance</span>
+          <article class="workflow-card">
+            <button class="workflow-media open-shot-btn" data-shot-index="3" type="button" aria-label="Inspect Safe Form Draft screenshot">
+              <img src="media/shot-form-draft.jpg" alt="Structured form drafting inside Safari without submitting" loading="lazy">
+            </button>
+            <div class="workflow-body">
+              <div class="card-icon-row">
+                <svg class="svg-icon accent" viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+                  <line x1="7" y1="9" x2="17" y2="9"></line>
+                  <line x1="7" y1="13" x2="13" y2="13"></line>
+                </svg>
+                <span class="bento-tag" data-i18n="w4Tag">Safe Structured Form Drafting</span>
+              </div>
+              <h3 data-i18n="w4Title">Inspects visible fields & fills drafts for human review</h3>
+              <p data-i18n="w4Desc">Reads visible labels and input values first via safari_inspect_tab, fills only non-sensitive text boxes matching verified old values, and blocks passwords, OTPs, payments, and submit buttons by design.</p>
+              <div class="howto-note" data-i18n="w4Howto">How to use: Paste rough bullet notes and ask SafaPi to draft them into the form on screen before you review and submit manually.</div>
             </div>
-            <h3 data-i18n="f4Title">120Hz Highlights, Offline KaTeX & Zero Click Lag</h3>
-            <p data-i18n="f4Desc">Optimistic non-blocking UI controls respond immediately on click. Transcripts render offline via SHA-256 verified marked + KaTeX + 20 bundled WOFF2 fonts, alongside CSS Custom Highlight API gutter notes that keep Safari scrolling at 120Hz.</p>
+          </article>
+
+          <article class="workflow-card">
+            <button class="workflow-media open-shot-btn" data-shot-index="4" type="button" aria-label="Inspect Site Packs and Performance screenshot">
+              <img src="media/shot-site-packs.jpg" alt="Declarative Site Packs 8/8 active alongside GitHub companion" loading="lazy">
+            </button>
+            <div class="workflow-body">
+              <div class="card-icon-row">
+                <svg class="svg-icon accent" viewBox="0 0 24 24" aria-hidden="true">
+                  <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                </svg>
+                <span class="bento-tag" data-i18n="w5Tag">Native Speed, KaTeX & 120Hz Highlights</span>
+              </div>
+              <h3 data-i18n="w5Title">Zero click lag, offline SHA-256 KaTeX & CSS Highlights</h3>
+              <p data-i18n="w5Desc">Optimistic UI updates keep controls snappy on click. Offline WKWebView renders marked + KaTeX + 20 local WOFF2 fonts with cross-turn selection, paired with CSS Custom Highlight API gutter notes that keep Safari scrolling at 120Hz.</p>
+              <div class="howto-note" data-i18n="w5Howto">How to use: Switch EN/中文 live in Settings or press ⌥⇧P anytime to dock or hide the sidebar.</div>
+            </div>
           </article>
         </div>
       </div>
     </section>
 
-    <!-- 5. Declarative JSON Site Packs -->
+    <!-- 6. Declarative JSON Site Packs -->
     <section class="section" id="site-packs">
       <div class="container sitepacks-grid">
         <div class="sitepacks-copy">
-          <span class="section-kicker" data-i18n="spKicker">03 / DECLARATIVE SITE PACKS</span>
+          <span class="section-kicker" data-i18n="spKicker">04 / DECLARATIVE SITE PACKS</span>
           <h2 data-i18n="spTitle">Teach Safari how to read any domain with pure JSON.</h2>
           <p data-i18n="spDesc">
             Instead of shipping brittle community JavaScript extensions, SafaPi uses schema-validated Declarative JSON Site Packs. Bundle custom extractors, exclude noise selectors, define bilingual proactive analysis rules, and attach one-click A2UI quick actions.
@@ -353,11 +456,11 @@
       </div>
     </section>
 
-    <!-- 6. 5 BYO Local Agent Backends -->
+    <!-- 7. 5 BYO Local Agent Backends -->
     <section class="section alt-surface" id="backends">
       <div class="container">
         <div class="section-head">
-          <span class="section-kicker" data-i18n="beKicker">04 / BYO LOCAL AGENT CLIS</span>
+          <span class="section-kicker" data-i18n="beKicker">05 / BYO LOCAL AGENT CLIS</span>
           <h2 data-i18n="beTitle">One native frontend. Five local CLI backends.</h2>
           <p data-i18n="beSub">Bring the terminal agent and credentials you already pay for. Every backend supports Shared Read-Only or Fully Isolated config profiles and managed npm --prefix installs.</p>
         </div>
@@ -388,7 +491,7 @@
               <tr>
                 <td><strong>Claude Code</strong></td>
                 <td><code>ACP + 0600 Unix MCP</code></td>
-                <td><code>claude-code-acp</code> / <code>claude-agent-acp</code></td>
+                <td><code>claude-code-acp</code> <code>claude-agent-acp</code></td>
                 <td data-i18n="permAcp">Fail-closed session/request_permission (mcp_safapi_* only)</td>
               </tr>
               <tr>
@@ -409,11 +512,11 @@
       </div>
     </section>
 
-    <!-- 7. Fail-Closed Security Manifesto -->
+    <!-- 8. Fail-Closed Security Manifesto -->
     <section class="section" id="security">
       <div class="container">
         <div class="section-head">
-          <span class="section-kicker" data-i18n="secKicker">05 / FAIL-CLOSED SECURITY MANIFESTO</span>
+          <span class="section-kicker" data-i18n="secKicker">06 / FAIL-CLOSED SECURITY MANIFESTO</span>
           <h2 data-i18n="secTitle">Auditable capability boundaries, enforced before execution.</h2>
           <p data-i18n="secSub">No silent elevation, no bundled credentials, and no --dangerously-skip-permissions — every tool call passes SafaPi's deterministic whitelist.</p>
         </div>

@@ -203,3 +203,10 @@ test('YouTube falls back to same-video pot resource entry when baseUrl returns e
   assert.equal(exp.ok,true);
   assert.equal(exp.totalCues,1);
 });
+test('safari-pi-bridge imports existsSync and tolerates foreign ACP .json session bookmarks cleanly',()=>{
+  const bridge=readFileSync(new URL('../../Resources/safari-pi-bridge.ts',import.meta.url),'utf8');
+  assert.match(bridge,/import\s*\{[^}]*\bexistsSync\b[^}]*\}\s*from\s*["']node:fs["']/);
+  assert.match(bridge,/if\s*\(\s*existsSync\(\s*candidate\s*\)\s*\)/);
+  assert.match(bridge,/\.endsWith\(['"]\.jsonl['"]\)/);
+  assert.match(bridge,/!path\.endsWith\(['"]\.json['"]\)/);
+});

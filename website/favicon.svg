@@ -1,50 +1,66 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <defs>
-    <linearGradient id="tileBg" x1="256" y1="24" x2="256" y2="488" gradientUnits="userSpaceOnUse">
+    <linearGradient id="tileBg" x1="256" y1="50" x2="256" y2="462" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="55%" stop-color="#EEF3FA"/>
-      <stop offset="100%" stop-color="#D2DCEB"/>
+      <stop offset="65%" stop-color="#FAFBFE"/>
+      <stop offset="100%" stop-color="#F1F3F7"/>
     </linearGradient>
-    <linearGradient id="tileRim" x1="256" y1="24" x2="256" y2="488" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/>
-      <stop offset="50%" stop-color="#B9C5D9" stop-opacity="0.75"/>
-      <stop offset="100%" stop-color="#8C9AB2" stop-opacity="0.85"/>
+    <linearGradient id="discBg" x1="256" y1="91" x2="256" y2="421" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#05C4FF"/>
+      <stop offset="55%" stop-color="#0083FF"/>
+      <stop offset="100%" stop-color="#005DFA"/>
     </linearGradient>
-    <radialGradient id="faceBg" cx="50%" cy="28%" r="78%">
-      <stop offset="0%" stop-color="#36D6FF"/>
-      <stop offset="48%" stop-color="#0B6CFF"/>
-      <stop offset="100%" stop-color="#062FA8"/>
-    </radialGradient>
-    <linearGradient id="piBar" x1="158" y1="184" x2="354" y2="218" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FF6352"/>
-      <stop offset="100%" stop-color="#F03343"/>
-    </linearGradient>
-    <linearGradient id="piLeg" x1="256" y1="196" x2="256" y2="352" gradientUnits="userSpaceOnUse">
+    <linearGradient id="piLegs" x1="256" y1="200" x2="256" y2="353" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="100%" stop-color="#DCE4F0"/>
+      <stop offset="100%" stop-color="#EFF4FC"/>
+    </linearGradient>
+    <linearGradient id="piBar" x1="163" y1="174" x2="354" y2="227" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF2A1B"/>
+      <stop offset="100%" stop-color="#FF3D32"/>
     </linearGradient>
   </defs>
-  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#tileBg)" stroke="url(#tileRim)" stroke-width="6"/>
-  <circle cx="256" cy="256" r="190" fill="url(#faceBg)" stroke="#FFFFFF" stroke-opacity="0.82" stroke-width="6"/>
-  <circle cx="256" cy="256" r="174" fill="none" stroke="#FFFFFF" stroke-opacity="0.32" stroke-width="2"/>
-  <g stroke="#FFFFFF" stroke-linecap="round">
-    <g stroke-width="4" stroke-opacity="0.88">
-      <line x1="256" y1="100" x2="256" y2="78"/>
-      <line x1="334" y1="121" x2="345" y2="102"/>
-      <line x1="391" y1="178" x2="410" y2="167"/>
-      <line x1="412" y1="256" x2="434" y2="256"/>
-      <line x1="391" y1="334" x2="410" y2="345"/>
-      <line x1="334" y1="391" x2="345" y2="410"/>
-      <line x1="256" y1="412" x2="256" y2="434"/>
-      <line x1="178" y1="391" x2="167" y2="410"/>
-      <line x1="121" y1="334" x2="102" y2="345"/>
-      <line x1="100" y1="256" x2="78" y2="256"/>
-      <line x1="121" y1="178" x2="102" y2="167"/>
-      <line x1="178" y1="121" x2="167" y2="102"/>
+  <rect x="50" y="50" width="412" height="412" rx="92" fill="url(#tileBg)" stroke="#000000" stroke-opacity="0.06" stroke-width="2"/>
+  <circle cx="256" cy="256" r="165" fill="url(#discBg)"/>
+  <circle cx="256" cy="256" r="163" fill="none" stroke="#6BE6FF" stroke-opacity="0.45" stroke-width="2"/>
+  <g stroke="#73EDFF" stroke-linecap="round">
+    <g stroke-width="5.8" stroke-opacity="0.92">
+      <line x1="256" y1="105" x2="256" y2="132"/>
+      <line x1="313.8" y1="116.5" x2="303.5" y2="141.4"/>
+      <line x1="362.8" y1="149.2" x2="343.7" y2="168.3"/>
+      <line x1="395.5" y1="198.2" x2="370.6" y2="208.5"/>
+      <line x1="407" y1="256" x2="380" y2="256"/>
+      <line x1="395.5" y1="313.8" x2="370.6" y2="303.5"/>
+      <line x1="362.8" y1="362.8" x2="343.7" y2="343.7"/>
+      <line x1="313.8" y1="395.5" x2="303.5" y2="370.6"/>
+      <line x1="256" y1="407" x2="256" y2="380"/>
+      <line x1="198.2" y1="395.5" x2="208.5" y2="370.6"/>
+      <line x1="149.2" y1="362.8" x2="168.3" y2="343.7"/>
+      <line x1="116.5" y1="313.8" x2="141.4" y2="303.5"/>
+      <line x1="105" y1="256" x2="132" y2="256"/>
+      <line x1="116.5" y1="198.2" x2="141.4" y2="208.5"/>
+      <line x1="149.2" y1="149.2" x2="168.3" y2="168.3"/>
+      <line x1="198.2" y1="116.5" x2="208.5" y2="141.4"/>
     </g>
-    <circle cx="256" cy="256" r="168" fill="none" stroke-width="10" stroke-dasharray="2.4 15.18" stroke-opacity="0.48"/>
+    <g stroke-width="5.2" stroke-opacity="0.78">
+      <line x1="285.5" y1="107.9" x2="282.7" y2="122.1"/>
+      <line x1="339.9" y1="130.5" x2="331.9" y2="142.5"/>
+      <line x1="381.5" y1="172.1" x2="369.5" y2="180.1"/>
+      <line x1="404.1" y1="226.5" x2="389.9" y2="229.3"/>
+      <line x1="404.1" y1="285.5" x2="389.9" y2="282.7"/>
+      <line x1="381.5" y1="339.9" x2="369.5" y2="331.9"/>
+      <line x1="339.9" y1="381.5" x2="331.9" y2="369.5"/>
+      <line x1="285.5" y1="404.1" x2="282.7" y2="389.9"/>
+      <line x1="226.5" y1="404.1" x2="229.3" y2="389.9"/>
+      <line x1="172.1" y1="381.5" x2="180.1" y2="369.5"/>
+      <line x1="130.5" y1="339.9" x2="142.5" y2="331.9"/>
+      <line x1="107.9" y1="285.5" x2="122.1" y2="282.7"/>
+      <line x1="107.9" y1="226.5" x2="122.1" y2="229.3"/>
+      <line x1="130.5" y1="172.1" x2="142.5" y2="180.1"/>
+      <line x1="172.1" y1="130.5" x2="180.1" y2="142.5"/>
+      <line x1="226.5" y1="107.9" x2="229.3" y2="122.1"/>
+    </g>
   </g>
-  <path d="M214 202 C210 264 202 316 179 342 C173 349 180 358 190 356 C214 352 228 318 234 202 Z" fill="url(#piLeg)"/>
-  <path d="M286 202 L279 318 C278 346 294 359 318 355 C332 352 342 338 345 322 C333 328 316 326 314 310 L317 202 Z" fill="url(#piLeg)"/>
-  <path d="M168 232 C174 204 196 184 228 184 L344 184 C349 184 352 187 352 192 L352 204 C352 209 349 212 344 212 L222 212 C202 212 189 220 180 236 C176 242 166 239 168 232 Z" fill="url(#piBar)"/>
+  <path d="M208 200 L238 200 C233 272 221 326 202 348 C194 357 183 355 178 344 C173 338 173 331 177 326 C196 304 205 258 208 200 Z" fill="url(#piLegs)"/>
+  <path d="M279 200 L309 200 L306 304 C305 318 312 324 322 324 C329 324 334 322 338 321 C342 320 345 330 342 337 C335 348 322 353 308 352 C286 351 273 335 274 310 L279 200 Z" fill="url(#piLegs)"/>
+  <path d="M218 174 L341 174 C349 174 354 179 354 187 C354 195 349 201 341 201 L219 201 C201 201 190 210 183 224 C178 232 170 232 165 227 C160 222 160 215 163 210 C175 186 194 174 218 174 Z" fill="url(#piBar)"/>
 </svg>

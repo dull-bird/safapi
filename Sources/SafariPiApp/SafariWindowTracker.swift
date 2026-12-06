@@ -330,7 +330,13 @@ final class SafariWindowTracker: ObservableObject {
         app.activate(options: [])
     }
 
-    func refreshTrackedWindow(notify: Bool = true, allowFollow: Bool = false, excluding: AXUIElement? = nil, forceTabGroupRefresh: Bool = false) {
+    func refreshTrackedWindow(
+        notify: Bool = true,
+        allowFollow: Bool = false,
+        excluding: AXUIElement? = nil,
+        forceTabGroupRefresh: Bool = false,
+        notifyOnlyOnLayoutChange: Bool = false
+    ) {
         guard isSafariRunning else {
             updateCurrentWindow(nil)
             currentAXWindow = nil
@@ -414,10 +420,14 @@ final class SafariWindowTracker: ObservableObject {
             isFullScreen: isFullScreen
         )
 
+        let layoutChanged = trackedWindow?.cgWindowNumber != next.cgWindowNumber
+            || trackedWindow?.appKitFrame != next.appKitFrame
+            || trackedWindow?.isMinimized != next.isMinimized
+            || trackedWindow?.isFullScreen != next.isFullScreen
         if next != trackedWindow {
             trackedWindow = next
-            if notify { onStateChanged?() }
-        } else if notify {
+        }
+        if notify && (!notifyOnlyOnLayoutChange || layoutChanged) {
             onStateChanged?()
         }
         if tabGroupChanged && notify {
@@ -659,7 +669,15 @@ final class SafariWindowTracker: ObservableObject {
             || name == kAXFocusedWindowChangedNotification
             || name == kAXMainWindowChangedNotification
             || name == kAXWindowCreatedNotification
-        refreshTrackedWindow(notify: true, allowFollow: false, excluding: destroyedWindow, forceTabGroupRefresh: needsTabGroupRefresh)
+        let isTabOnlyNotification = name == kAXTitleChangedNotification
+            || name == kAXSelectedChildrenChangedNotification
+        refreshTrackedWindow(
+            notify: true,
+            allowFollow: false,
+            excluding: destroyedWindow,
+            forceTabGroupRefresh: needsTabGroupRefresh,
+            notifyOnlyOnLayoutChange: isTabOnlyNotification
+        )
 
         if name == kAXWindowResizedNotification, source == currentAXWindow,
            targetAvailable, let frame = trackedWindow?.appKitFrame {

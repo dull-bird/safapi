@@ -100,9 +100,17 @@ struct TopicConversationBar: View {
             }
 
             if let error = backend.conversationError {
-                Text(error)
-                    .safapiFont(.small)
-                    .foregroundStyle(.orange)
+                HStack(spacing: 6) {
+                    Text(error)
+                        .safapiFont(.small)
+                        .foregroundStyle(.orange)
+                        .lineLimit(2)
+                    Spacer(minLength: 4)
+                    Button(L10n.t("重启连接", "Reconnect", lang)) {
+                        Task { await backend.restart() }
+                    }
+                    .controlSize(.mini)
+                }
             } else if backend.isSwitchingConversation && !backend.isRunningConversationInBackground {
                 HStack(spacing: 6) {
                     ProgressView()

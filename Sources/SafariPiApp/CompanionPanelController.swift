@@ -59,6 +59,7 @@ final class CompanionPanelController: NSObject, ObservableObject, NSWindowDelega
         didSet {
             preferences.autoShrinkSafari = autoShrinkSafari
             dockingConfig.autoShrinkSafari = autoShrinkSafari
+            lastSettledSafariAdjustment = nil
             if !autoShrinkSafari {
                 restoreSavedSafariFrameIfNeeded()
             }
@@ -69,6 +70,7 @@ final class CompanionPanelController: NSObject, ObservableObject, NSWindowDelega
         didSet {
             preferences.autoSplitMaximize = autoSplitMaximize
             dockingConfig.autoSplitMaximize = autoSplitMaximize
+            lastSettledSafariAdjustment = nil
             syncLayoutAndPresentation(forceActivateIfNoSafari: false)
         }
     }
@@ -87,6 +89,7 @@ final class CompanionPanelController: NSObject, ObservableObject, NSWindowDelega
         didSet {
             preferences.dockEdge = dockEdge
             dockingConfig.edge = dockEdge
+            lastSettledSafariAdjustment = nil
             syncLayoutAndPresentation(forceActivateIfNoSafari: false)
         }
     }
@@ -111,6 +114,7 @@ final class CompanionPanelController: NSObject, ObservableObject, NSWindowDelega
     var fixturePanel: CompanionPanel { panel }
     func applyFixtureFrame(_ frame: CGRect) { applyPanelFrameProgrammatically(frame) }
     private var savedOriginalFrames = SafariWindowFrameStore<SafariWindowTarget>()
+    private var lastSettledSafariAdjustment: (target: SafariWindowTarget, requested: CGRect, settled: CGRect)? = nil
     private let requestSafariForward: () -> Bool
     private var isRequestingSafariForward = false
     private var isApplyingProgrammaticPanelFrame: Bool = false
@@ -352,6 +356,7 @@ final class CompanionPanelController: NSObject, ObservableObject, NSWindowDelega
         isUserHidden = false
         preferences.isUserHidden = false
         autoAttachArmed = true
+        lastSettledSafariAdjustment = nil
         if !isDockedEnabled { isDockedEnabled = true }
         permissions.refresh()
         tracker.reattachIfTrusted()
@@ -391,6 +396,7 @@ final class CompanionPanelController: NSObject, ObservableObject, NSWindowDelega
     }
 
     func restoreSavedSafariFrameIfNeeded() {
+        lastSettledSafariAdjustment = nil
         savedOriginalFrames.restore { target, frame in
             tracker.isDefinitelyClosed(target) || tracker.setSafariFrame(frame, for: target)
         }
@@ -445,10 +451,13 @@ final class CompanionPanelController: NSObject, ObservableObject, NSWindowDelega
                    DockingGeometry.shouldApplyFrame(current: safariWin.appKitFrame, target: adjustedSafari,
                        tolerance: dockingConfig.movementTolerance),
                    let target = tracker.capturedTarget(),
+                   !isAlreadySettledSafariAdjustment(target: target, requested: adjustedSafari, current: safariWin.appKitFrame),
                    saveOriginalFrameIfNeeded(target: target, frame: safariWin.appKitFrame) {
                     // Refusal stays a refusal. A delayed front-window AppleEvent
                     // could otherwise resize B using A's layout after a switch.
                     _ = tracker.setSafariFrame(adjustedSafari, for: target)
+                    let settled = tracker.trackedWindow?.appKitFrame ?? safariWin.appKitFrame
+                    lastSettledSafariAdjustment = (target, adjustedSafari, settled)
                 }
 
                 if DockingGeometry.shouldApplyFrame(
@@ -493,6 +502,12 @@ final class CompanionPanelController: NSObject, ObservableObject, NSWindowDelega
             safariWindowNumber: tracker.trackedWindow?.cgWindowNumber,
             forceActivateIfNoSafari: forceActivateIfNoSafari
         )
+    }
+
+    private func isAlreadySettledSafariAdjustment(target: SafariWindowTarget, requested: CGRect, current: CGRect) -> Bool {
+        guard let last = lastSettledSafariAdjustment, last.target == target else { return false }
+        return !DockingGeometry.shouldApplyFrame(current: last.requested, target: requested, tolerance: dockingConfig.movementTolerance)
+            && !DockingGeometry.shouldApplyFrame(current: current, target: last.settled, tolerance: dockingConfig.movementTolerance)
     }
 
     private func saveOriginalFrameIfNeeded(target: SafariWindowTarget, frame: CGRect) -> Bool {

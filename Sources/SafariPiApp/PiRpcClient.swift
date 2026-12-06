@@ -1249,8 +1249,20 @@ final class PiRpcClient: ObservableObject {
                     }
                     let restored = try self.conversations.load(key: target, ephemeral: ephemeral)
                     let id = self.nextRequestID(); self.scopeAcknowledgement = nil; self.scopeAcknowledgementFile = nil; self.scopeAcknowledgementEphemeral = nil
-                    let existingFile = restored.sessionFile.flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
-                    if !ephemeral && existingFile == nil && restored.transcript.entries.contains(where: { $0.role == .user || $0.role == .assistant }) { throw PiClientError.commandFailed("历史会话文件已丢失，未切换到空会话") }
+                    let isCompatibleBookmark: (String) -> Bool = { path in
+                        switch self.activeBackend.preset.protocolType {
+                        case .piRpc: return path.hasSuffix(".jsonl")
+                        case .acp: return path.hasSuffix(".json")
+                        }
+                    }
+                    let rawExistingFile = restored.sessionFile.flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
+                    let existingFile = rawExistingFile.flatMap { isCompatibleBookmark($0) ? $0 : nil }
+                    let isCrossBackendBookmark = restored.sessionFile.map { !isCompatibleBookmark($0) } ?? false
+                    let hasUserTurns = restored.transcript.entries.contains { $0.role == .user }
+                    if !ephemeral && !isCrossBackendBookmark && existingFile == nil && hasUserTurns,
+                       let expectedPath = restored.sessionFile, isCompatibleBookmark(expectedPath) {
+                        throw PiClientError.commandFailed("历史会话文件已丢失，未切换到空会话")
+                    }
                     let bookmark = existingFile.map { " " + Data($0.utf8).base64EncodedString() } ?? ""
                     replacementDispatched = true
                     let response = try await self.sendCommand(id: id, payload: PiRpcEncoder.prompt(id: id, message: "/safapi-scope " + target + bookmark))

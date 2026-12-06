@@ -70,9 +70,10 @@
 
   var I18N = {
     en: {
-      navWhy: 'Why SafaPi',
       navShowcase: 'Showcase',
-      navFeatures: 'Features',
+      navA2UI: 'A2UI',
+      navWhy: 'Why SafaPi',
+      navFeatures: 'Workflows',
       navSitePacks: 'Site Packs',
       navBackends: 'Backends',
       navSecurity: 'Security',
@@ -102,37 +103,55 @@
       shotTabForm: 'Safe Form Draft',
       shotTabSitepacks: 'Site Packs & Settings',
       expandBtn: 'Inspect Full-Res',
-      whyKicker: '01 / DESIGN THESIS',
+      a2uiKicker: '01 / GOOGLE A2UI v1.0 INTERACTIVE CARDS',
+      a2uiTitle: 'Agents build native SwiftUI controls — zero HTML hacks.',
+      a2uiSub: 'Instead of walls of markdown or brittle injected popups, any connected CLI can render native Google A2UI v1.0 cards directly inside the sidebar.',
+      a2uiShotCaption: 'Interactive Study Quiz rendered natively inside SwiftUI from a Safari selection.',
+      a2uiStep1Title: 'Launch with one click from built-in Site Packs',
+      a2uiStep1Desc: 'Open an arXiv paper or LeetCode problem and click quick actions like "Study Card" or "Coach Card" above the composer to configure focus areas, highlights, or step hints.',
+      a2uiStep2Title: 'Ask on any webpage or selected passage',
+      a2uiStep2Desc: 'Highlight text in Safari (synced automatically without switching focus) and type "Make an A2UI quiz / checklist / comparison card from this" to generate bespoke controls on demand.',
+      a2uiStep3Title: 'Native SwiftUI state feeds straight back',
+      a2uiStep3Desc: 'Pick choices, toggle checkboxes, or edit fields in real AppKit/SwiftUI views; submitting sends structured JSON choices back into your conversation without HTML/JS evaluation.',
+      whyKicker: '02 / DESIGN THESIS',
       whyTitle: 'Why SafaPi exists.',
       whySub: "You shouldn't have to trade Apple's best-engineered browser for a multi-gigabyte Chromium shell just to get serious AI workflows.",
       p1Title: "Keep Safari's native RAM, Passkeys & iCloud Tabs",
       p1Desc: 'Safari already gives Mac users unmatched battery life, hardware-backed Keychain & Passkeys, Private Relay, and seamless iCloud Tab handoff. SafaPi lets all of that stay untouched.',
       p2Title: "Give Apple's browser real agent intelligence today",
       p2Desc: "Apple's native AI presence in Safari has barely moved. SafaPi pairs WebKit speed with live multi-turn agents that read the exact page, cite paragraphs, translate in place, and draft forms safely.",
-      p3Title: 'A 100% plugin-free, customizable native platform',
+      p3Title: 'A plugin-free, customizable native platform',
       p3Desc: 'No .appex Safari extension bundles, no App Group containers, and no store approval lock-in. Driven directly by native SwiftUI, Accessibility, Apple Events, and bounded DOM contracts.',
-      featKicker: '02 / CORE CAPABILITIES',
-      featTitle: 'Engineered in v0.9.0 for speed, clarity & context hygiene.',
-      featSub: 'Every interaction from translation concurrency to inline thinking indicators is tuned so the sidebar feels like part of macOS itself.',
-      f1Tag: 'Immersive Translate',
-      f1Title: 'Pure Agent CLI Bilingual Translation',
-      f1Desc: 'Translates visible viewport paragraphs first with a 3-worker warm ACP session pool — zero external DeepL or Google Translate API keys required. Matches your active chat model by default, with instant Auto (Fastest/Cheapest) or per-model overrides.',
-      f2Tag: 'Google A2UI v1.0',
-      f2Title: 'Native SwiftUI Interactive Cards',
-      f2Desc: 'Agents render structured study plans, comprehension quizzes, checklists, and algorithm coaches directly as native SwiftUI controls — zero sandboxed HTML forms or flaky overlays.',
-      f3Tag: 'Focus & Context',
-      f3Title: 'Unfocused Selection Sync & Isolated History',
-      f3Desc: "Highlight text in Safari without clicking into the sidebar and it stages instantly. Opening history entries or closed tabs reopens the exact source URL cleanly without ever leaking a previous page's context, while the thinking indicator sits right under your message and vanishes once reply text streams.",
-      f4Tag: 'Native Performance',
-      f4Title: '120Hz Highlights, Offline KaTeX & Zero Click Lag',
-      f4Desc: 'Optimistic non-blocking UI controls respond immediately on click. Transcripts render offline via SHA-256 verified marked + KaTeX + 20 bundled WOFF2 fonts, alongside CSS Custom Highlight API gutter notes that keep Safari scrolling at 120Hz.',
-      spKicker: '03 / DECLARATIVE SITE PACKS',
+      featKicker: '03 / WORKFLOWS IN ACTION',
+      featTitle: 'Translate, annotate, watch, draft & customize — visually verified.',
+      featSub: 'Every major workflow in SafaPi v0.9.0 pairs native macOS ergonomics with direct Agent CLI execution. Click any preview to inspect full resolution.',
+      w1Tag: 'Pure Agent CLI Immersive Translate',
+      w1Title: 'Viewport-first bilingual & replacement translation with zero extra API keys',
+      w1Desc: 'Translates what you are reading first through a 3-worker warm ACP session pool powered directly by your local Agent CLI — zero DeepL or Google Translate accounts needed. Follows your active chat model by default, with one-click Auto (Fastest/Cheapest) or per-model overrides.',
+      w1Howto: 'How to use: Open the Translate menu in the sidebar header -> pick Bilingual Translate or Replace Original Text (or click Restore Original anytime).',
+      w2Tag: 'Unfocused Selection & Context Isolation',
+      w2Title: 'Instant quote sync, isolated history recovery & inline thinking state',
+      w2Desc: 'Highlight text in Safari without moving window focus and see it staged right away. Opening history entries or closed tabs reopens the exact source URL cleanly without mixing previous page chats, while "Thinking…" appears beneath your prompt and vanishes when reply text streams.',
+      w2Howto: 'How to use: Select text in Safari (or click π Add to SafaPi), press Enter, and click any saved conversation in History to restore its exact tab.',
+      w3Tag: 'YouTube & Bilibili Video Companion',
+      w3Title: 'Clickable video chapters, caption inspection & local AI danmaku',
+      w3Desc: 'Recognizes active lecture playback automatically to build timestamped chapters you can seek with one click, inspect original subtitles, and overlay spoiler-free local Shadow DOM danmaku comments — never posts to any website.',
+      w3Howto: 'How to use: Play a YouTube or Bilibili video, then click Chapter Breakdown or ask about any timestamp.',
+      w4Tag: 'Safe Structured Form Drafting',
+      w4Title: 'Inspects visible fields & fills drafts for human review',
+      w4Desc: 'Reads visible labels and input values first via safari_inspect_tab, fills only non-sensitive text boxes matching verified old values, and blocks passwords, OTPs, payments, and submit buttons by design.',
+      w4Howto: 'How to use: Paste rough bullet notes and ask SafaPi to draft them into the form on screen before you review and submit manually.',
+      w5Tag: 'Native Speed, KaTeX & 120Hz Highlights',
+      w5Title: 'Zero click lag, offline SHA-256 KaTeX & CSS Highlights',
+      w5Desc: 'Optimistic UI updates keep controls snappy on click. Offline WKWebView renders marked + KaTeX + 20 local WOFF2 fonts with cross-turn selection, paired with CSS Custom Highlight API gutter notes that keep Safari scrolling at 120Hz.',
+      w5Howto: 'How to use: Switch EN/中文 live in Settings or press ⌥⇧P anytime to dock or hide the sidebar.',
+      spKicker: '04 / DECLARATIVE SITE PACKS',
       spTitle: 'Teach Safari how to read any domain with pure JSON.',
       spDesc: 'Instead of shipping brittle community JavaScript extensions, SafaPi uses schema-validated Declarative JSON Site Packs. Bundle custom extractors, exclude noise selectors, define bilingual proactive analysis rules, and attach one-click A2UI quick actions.',
       spPoint1: '<strong>8 built-in packs active out of the box</strong> — GitHub, arXiv & PDF papers, LeetCode, YouTube, Bilibili, Technical Docs, Developer Forums, and Longform News.',
       spPoint2: '<strong>Hot-load your own JSON packs</strong> under <code>~/Library/Application Support/SafariPi/SitePacks/</code> — zero arbitrary JS execution.',
       spPoint3: '<strong>Bilingual A2UI triggers</strong> — pair each site with native English & Chinese SwiftUI card layouts automatically.',
-      beKicker: '04 / BYO LOCAL AGENT CLIS',
+      beKicker: '05 / BYO LOCAL AGENT CLIS',
       beTitle: 'One native frontend. Five local CLI backends.',
       beSub: 'Bring the terminal agent and credentials you already pay for. Every backend supports Shared Read-Only or Fully Isolated config profiles and managed npm --prefix installs.',
       thBackend: 'Backend',
@@ -142,7 +161,7 @@
       defaultBadge: 'Default',
       permAcp: 'Fail-closed session/request_permission (mcp_safapi_* only)',
       permPi: 'No global extensions, skills, shell, or arbitrary FS write',
-      secKicker: '05 / FAIL-CLOSED SECURITY MANIFESTO',
+      secKicker: '06 / FAIL-CLOSED SECURITY MANIFESTO',
       secTitle: 'Auditable capability boundaries, enforced before execution.',
       secSub: "No silent elevation, no bundled credentials, and no --dangerously-skip-permissions — every tool call passes SafaPi's deterministic whitelist.",
       allowTitle: 'Explicitly Allowed (mcp_safapi_*)',
@@ -164,9 +183,10 @@
       footerIssues: 'Issues'
     },
     zh: {
-      navWhy: '设计理念',
       navShowcase: '实录演示',
-      navFeatures: '核心能力',
+      navA2UI: 'A2UI 卡片',
+      navWhy: '设计理念',
+      navFeatures: '功能实操',
       navSitePacks: '站点包',
       navBackends: '多后端',
       navSecurity: '安全边界',
@@ -196,37 +216,55 @@
       shotTabForm: '安全填表草稿',
       shotTabSitepacks: '站点包与设置',
       expandBtn: '查看大图',
-      whyKicker: '01 / 为什么做 SAFAPI',
+      a2uiKicker: '01 / GOOGLE A2UI v1.0 原生交互卡片',
+      a2uiTitle: '由 Agent 驱动原生 SwiftUI 控件，告别网页弹窗堆砌。',
+      a2uiSub: '不用再在长段文字里来回打字确认需求，任何已接入的 CLI 都可以直接在侧栏下发结构化 Google A2UI v1.0 原生卡片。',
+      a2uiShotCaption: '在 Safari 里划选论文段落后，侧栏直接生成原生 SwiftUI 精读互动测验卡。',
+      a2uiStep1Title: '通过内置站点包一键呼出',
+      a2uiStep1Desc: '浏览 arXiv 论文或 LeetCode 题目时，直接点击输入框上方的“精读笔记卡 / 刷题指导卡”按钮，就能勾选拆解维度、重点高亮或分步提示。',
+      a2uiStep2Title: '对任意网页或划选段落按需生成',
+      a2uiStep2Desc: '在 Safari 里划选一段内容（无需切焦点即可同步），随后直接让助手“用 A2UI 做一个互动小测 / 学习清单 / 方案对比表”即可即时渲染。',
+      a2uiStep3Title: '原生 SwiftUI 选项状态直传下一轮',
+      a2uiStep3Desc: '所有单选、复选、滑块与输入框都由 AppKit/SwiftUI 原生渲染；点击提交后自动将结构化 JSON 选择带入对话上下文，全程零内嵌网页或任意 JS 执行。',
+      whyKicker: '02 / 为什么做 SAFAPI',
       whyTitle: '为什么我们需要 SafaPi。',
       whySub: '你不应该为了用上靠谱的网页 AI 工作流，就被迫换成一个动辄占用几个 G 内存的 Chromium / Electron 套壳浏览器。',
       p1Title: '守住 Safari 的内存、通行密钥与 iCloud 生态',
-      p1Desc: 'Safari 天生拥有最佳能耗、硬件级 Keychain 与 Passkeys 通行密钥、iCloud 标签页与跨设备接力。用 SafaPi，所有原生习惯丝毫不用妥协。',
+      p1Desc: 'Safari 天生拥有极低内存占用、优秀续航、硬件级 Keychain 与 Passkeys 通行密钥、iCloud 标签页与跨设备接力。用 SafaPi，所有原生习惯丝毫不用妥协。',
       p2Title: '今天就把完整多轮 Agent 带进 Safari',
       p2Desc: '苹果在 Safari 上的 AI 进展依然缓慢。SafaPi 直接打通页面语义读取、逐段溯源引用、原位双语翻译与表单草稿，让 Safari 立刻具备现代化 AI 能力。',
-      p3Title: '100% 无插件、可深度定制的原生平台',
+      p3Title: '零插件、可深度定制的开源原生平台',
       p3Desc: '不需要安装任何 .appex 扩展、不需要 App Group 容器、不受商店审核掣肘。完全基于 SwiftUI、Apple Events、辅助功能与受控 DOM 契约驱动。',
-      featKicker: '02 / 核心能力升级',
-      featTitle: '为 v0.9.0 全面打磨的响应速度、视觉层次与上下文洁净度。',
-      featSub: '从并发翻译管道到思考状态的位置调整，每一处交互都在向原生 macOS 软件看齐。',
-      f1Tag: '沉浸式翻译',
-      f1Title: '纯 Agent CLI 双语对照 / 替换翻译',
-      f1Desc: '首屏可视区域优先翻译，3 路预热 ACP 会话池并发提速，全程使用你自己的本机 Agent CLI，无需额外 DeepL 或 Google Translate Key。默认严格跟随当前对话模型，也支持独立切换“最省最快 (Auto)”或指定模型。',
-      f2Tag: 'Google A2UI v1.0',
-      f2Title: '原生 SwiftUI 交互卡片',
-      f2Desc: 'Agent 可直接下发论文精读选项、互动小测验、清单和刷题指导卡，由原生 SwiftUI 控件直接渲染并回传动作，彻底告别脆性的内嵌网页浮窗。',
-      f3Tag: '焦点与上下文',
-      f3Title: '无焦点选区即同步 + 历史重开严格隔离',
-      f3Desc: '在 Safari 里划选文字无需切焦点，立即同步到提问栏；点开历史会话或已关闭标签页时自动重开对应原网页并严格隔离上下文。“正在思考…”直接紧贴在你的消息下方，正文一出立刻消失。',
-      f4Tag: '原生性能',
-      f4Title: '120Hz 高亮渲染、离线公式与零延迟点击',
-      f4Desc: '按钮点击采用乐观即时反馈，消除主线程卡顿。对话流内置经 SHA-256 校验的离线 marked + KaTeX + 20 套字体，配合 CSS Custom Highlight API 边栏批注稳跑 120Hz 滚动。',
-      spKicker: '03 / 声明式 JSON 站点包',
+      featKicker: '03 / 五大实景功能展示与用法',
+      featTitle: '翻译、划词、看视频、填草稿、定站点——全都图景可见。',
+      featSub: 'SafaPi v0.9.0 将每个高频工作流都落到实机画面与顺滑的原生操作上，点击任意实机截图即可放大查细节。',
+      w1Tag: '纯 Agent CLI 沉浸式翻译',
+      w1Title: '首屏可视区域优先、零第三方 API 密钥的原位双语 / 替换翻译',
+      w1Desc: '通过 3 路预热 ACP 会话池并发翻译你当前盯着的段落，全程直接使用本机 Agent CLI——不需要额外购买 DeepL 或 Google Translate Key。默认跟随当前对话模型，也可在翻译菜单与设置里一键切为 Auto（最快/最省）或独立指定模型。',
+      w1Howto: '怎么用：点击侧栏右上角“翻译”菜单 -> 选择“双语对照翻译”或“直接替换原文”（随时可一键“还原原文”）。',
+      w2Tag: '无焦点划词同步 & 历史隔离',
+      w2Title: '划词免切焦点即同步、历史重开复原原页、思考提示贴身跟随',
+      w2Desc: '在 Safari 里划选文字无需点回侧栏即刻进入提问栏；在历史列表或标签页弹窗点击已关闭的旧页面会自动打开原网页，并按标签页 / 标签页组严格隔离上下文。思考状态紧贴在你的消息气泡下方，正文流式输出立即消失。',
+      w2Howto: '怎么用：直接在 Safari 拖选段落（或点击“π 加入 SafaPi”浮钮）回车发问；历史列表点击即可无缝回到原网页。',
+      w3Tag: 'YouTube & B 站视频伴侣',
+      w3Title: '可点击时间轴章节、原文字幕查阅与纯本地 AI 弹幕',
+      w3Desc: '自动识别正在播放的教学视频，生成点击即可跳转对应时间点的时间轴章节、检查原文字幕，并在播放器上方叠加仅本机可见的 Shadow DOM 弹幕——绝不向网站发送真实弹幕。',
+      w3Howto: '怎么用：播放 YouTube 或 B 站学习视频后，点击时间轴拆解或直接询问任意时间点的内容。',
+      w4Tag: '结构化安全填表草稿',
+      w4Title: '先探查可见输入框再预填草稿，敏感项与提交按钮全拦截',
+      w4Desc: '调用 safari_inspect_tab 读取当前表单标签与旧值，仅向匹配的普通输入栏填入草稿供人工核对，绝不触碰密码、验证码、银行卡以及提交/发送/支付按钮。',
+      w4Howto: '怎么用：把零散要点贴进侧栏，让 SafaPi 按当前表单结构预填草稿，你核对无误后再手动提交。',
+      w5Tag: '原生极速响应、离线公式与 120Hz 高亮',
+      w5Title: '点击零卡顿、离线 SHA-256 数学渲染与 CSS 高亮批注',
+      w5Desc: '按钮点击与后端切换全面乐观响应，消除主线程卡顿。对话流内置经 SHA-256 校验的离线 marked + KaTeX + 20 套字体，配合 CSS Custom Highlight API 边栏批注稳跑 120Hz 滚动。',
+      w5Howto: '怎么用：在设置页一键切换中英文界面与站点包，或随时按 ⌥⇧P 呼出/隐藏贴边侧栏。',
+      spKicker: '04 / 声明式 JSON 站点包',
       spTitle: '用纯 JSON 教 Safari 读懂任何网站。',
       spDesc: '无需安装不可控的第三方 JS 脚本插件。SafaPi 通过严格 Schema 校验的声明式 JSON Site Packs 定制提取规则、排除噪声区域、注入中英分析策略与 A2UI 快捷按钮。',
       spPoint1: '<strong>开箱内置 8 套高频站点包</strong> — 覆盖 GitHub、arXiv 与 PDF 论文、LeetCode、YouTube、Bilibili、技术文档、开发论坛与深度长文。',
       spPoint2: '<strong>热加载自定义站点包</strong> — 放入 <code>~/Library/Application Support/SafariPi/SitePacks/</code> 即刻生效，绝不执行任意外部 JS。',
       spPoint3: '<strong>中英双语 A2UI 卡片联动</strong> — 为不同语言模式自动匹配最合手的交互式卡片界面。',
-      beKicker: '04 / 自带本机 AGENT CLI',
+      beKicker: '05 / 自带本机 AGENT CLI',
       beTitle: '一个原生前端，自由切换五大本机 CLI。',
       beSub: '直接复用你终端里已有的订阅或模型服务。每个后端都支持独立托管 npm --prefix 安装与只读复用 / 彻底隔离双模式配置。',
       thBackend: '后端',
@@ -236,7 +274,7 @@
       defaultBadge: '默认',
       permAcp: 'Fail-Closed 权限闸门（仅放行 mcp_safapi_*）',
       permPi: '屏蔽全局扩展、skills、shell 与任意写盘工具',
-      secKicker: '05 / FAIL-CLOSED 安全宣言',
+      secKicker: '06 / FAIL-CLOSED 安全宣言',
       secTitle: '先审定权限边界，再让 Agent 触碰网页。',
       secSub: '绝不静默提权，绝不传递 --dangerously-skip-permissions；每一次工具调用都经过本地白名单严格放行。',
       allowTitle: '明确允许的能力（mcp_safapi_*）',
@@ -270,6 +308,16 @@
     return document.getElementById(id);
   }
 
+  function setSvgHidden(node, hide) {
+    if (!node) return;
+    node.classList.toggle('is-hidden', Boolean(hide));
+    if (hide) {
+      node.setAttribute('hidden', '');
+    } else {
+      node.removeAttribute('hidden');
+    }
+  }
+
   function applyTheme(theme) {
     state.theme = theme === 'light' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', state.theme);
@@ -279,10 +327,8 @@
 
     var sun = el('theme-icon-sun');
     var moon = el('theme-icon-moon');
-    if (sun && moon) {
-      sun.hidden = state.theme === 'light';
-      moon.hidden = state.theme === 'dark';
-    }
+    setSvgHidden(sun, state.theme === 'light');
+    setSvgHidden(moon, state.theme === 'dark');
   }
 
   function applyLanguage(lang) {
@@ -370,7 +416,10 @@
     el('lightbox-count').textContent = (state.shotIndex + 1) + ' / ' + SHOTS.length;
   }
 
-  function openLightbox() {
+  function openLightbox(optIndex) {
+    if (typeof optIndex === 'number' && !Number.isNaN(optIndex)) {
+      renderShot(optIndex);
+    }
     var lb = el('lightbox');
     if (!lb) return;
     syncLightboxContent();
@@ -426,12 +475,12 @@
         var clipIcon = el('copy-icon-clip');
         var doneIcon = el('copy-icon-done');
         var label = el('copy-btn-label');
-        if (clipIcon) clipIcon.hidden = true;
-        if (doneIcon) doneIcon.hidden = false;
+        setSvgHidden(clipIcon, true);
+        setSvgHidden(doneIcon, false);
         if (label) label.textContent = I18N[state.lang].copiedCmd;
         window.setTimeout(function () {
-          if (clipIcon) clipIcon.hidden = false;
-          if (doneIcon) doneIcon.hidden = true;
+          setSvgHidden(clipIcon, false);
+          setSvgHidden(doneIcon, true);
           if (label) label.textContent = I18N[state.lang].copyCmd;
         }, 1600);
       });
@@ -443,10 +492,17 @@
       });
     });
 
+    document.querySelectorAll('.open-shot-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var idx = parseInt(btn.getAttribute('data-shot-index') || '0', 10);
+        openLightbox(idx);
+      });
+    });
+
     var shotTrigger = el('shot-trigger');
     var expandBtn = el('expand-shot');
-    if (shotTrigger) shotTrigger.addEventListener('click', openLightbox);
-    if (expandBtn) expandBtn.addEventListener('click', openLightbox);
+    if (shotTrigger) shotTrigger.addEventListener('click', function () { openLightbox(); });
+    if (expandBtn) expandBtn.addEventListener('click', function () { openLightbox(); });
 
     var closeBtn = el('lightbox-close');
     var prevBtn = el('lightbox-prev');

@@ -31,12 +31,29 @@
 
 ---
 
-## Screenshots
+## Screenshots & Workflows
+
+1. **Pure Agent CLI Immersive Translate** *(hero image above)* — Click **Translate** in the sidebar header and choose **Bilingual Translate** or **Replace Original Text**. Viewport paragraphs stream first through a 3-worker warm ACP session pool using your local CLI (no DeepL/Google keys), matching your active chat model by default or using an explicit fast/cheap override.
+2. **Unfocused Selection Sync & Google A2UI v1.0** — Highlight text in Safari without switching focus and see it stage right away; launch native SwiftUI study quizzes or checklists without HTML hacks.
+3. **YouTube & Bilibili Chapters + Local Danmaku** — Clickable timestamp chapters, player seeking, caption inspection, and spoiler-free local Shadow DOM danmaku.
+4. **Safe Structured Form Drafting** — Inspects visible form fields before drafting text for human review; never submits, sends, pays, or touches sensitive fields.
+5. **Declarative JSON Site Packs & Settings** — 8 bundled packs active immediately alongside per-backend isolation and live EN/ZH switching.
 
 <p align="center">
   <img src="website/media/shot-selection-a2ui.jpg" width="49%" alt="Instant unfocused selection sync and native Google A2UI quiz card">
+  <img src="website/media/shot-youtube-chapters.jpg" width="49%" alt="Timestamped video chapters and local AI danmaku">
+</p>
+<p align="center">
+  <img src="website/media/shot-form-draft.jpg" width="49%" alt="Safe structured form drafting without submitting">
   <img src="website/media/shot-site-packs.jpg" width="49%" alt="Declarative JSON Site Packs (8/8 active) and native Settings">
 </p>
+
+## Google A2UI v1.0: How It Works & How to Use
+
+Any connected CLI (`AGY`, `Pi`, `Claude Code`, `Codex`, `Kimi CLI`) can invoke `safari_a2ui` to render real SwiftUI controls (`ChoicePicker`, `CheckBox`, `TextField`, `Slider`, `Tabs`, `Card`, `Button`) inside the sidebar with zero HTML or arbitrary script injection:
+
+- **Way 1 — One-Click Site Pack Cards**: Open an arXiv paper (`Study Card`) or LeetCode problem (`Coach Card`) and click the quick-action pill above the composer to configure focus areas, highlights, or step hints.
+- **Way 2 — Ask on Any Page or Selection**: Select a passage in Safari (auto-syncs without losing focus) and ask *"Turn this into an interactive A2UI quiz / study checklist / comparison card"*. Clicking options feeds structured JSON directly into your next turn.
 
 ---
 

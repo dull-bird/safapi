@@ -31,12 +31,29 @@
 
 ---
 
-## 实机截图
+## 实机截图与五大高频用法
+
+1. **纯 Agent CLI 沉浸式翻译** *（见顶部题图）*——点开侧栏右上角**翻译**菜单，选择**双语对照翻译**或**直接替换原文**。首屏可视区优先并发翻译，全程只调用你的本机 CLI（零外部翻译 Key），默认跟随当前对话模型，也可改选快速/省钱模型或**还原原文**。
+2. **无焦点划词同步 & Google A2UI v1.0 交互卡**——在 Safari 拖选文本无需切回侧栏即同步；Agent 直接用原生 SwiftUI 渲染测验、清单与引导表单，零内嵌网页脚本。
+3. **YouTube / B 站视频章节与纯本地弹幕**——自动梳理可点击跳转的时间轴章节、检查原文字幕，并叠加仅本机可见的 Shadow DOM 弹幕。
+4. **结构化安全填表草稿**——先探测可见输入字段与旧值再填入草稿供人工核对，密码、验证码、付款和提交按钮全部拦截。
+5. **声明式 JSON 站点包与双层隔离设置**——内置 8 套站点包开箱生效，支持按后端独立配置运行源、隔离环境与中英实时切换。
 
 <p align="center">
   <img src="website/media/shot-selection-a2ui.jpg" width="49%" alt="无焦点网页划词即时同步与 Google A2UI 原生学习卡片">
+  <img src="website/media/shot-youtube-chapters.jpg" width="49%" alt="YouTube / B 站时间轴章节要点与本机只读 AI 弹幕">
+</p>
+<p align="center">
+  <img src="website/media/shot-form-draft.jpg" width="49%" alt="安全结构化表单草稿填写，绝不自动提交">
   <img src="website/media/shot-site-packs.jpg" width="49%" alt="声明式 JSON 站点包（8/8 生效）与原生设置界面">
 </p>
+
+## Google A2UI v1.0：原理与使用方式
+
+五大已支持的本机 CLI 均可调用 `safari_a2ui`，在侧栏内由 AppKit / SwiftUI 原生渲染交互控件（`ChoicePicker`、`CheckBox`、`TextField`、`Slider`、`Tabs`、`Card`、`Button`），全程不执行 HTML 或外部脚本：
+
+- **用法一：站点包快捷按钮一键呼出**——在 arXiv 论文页点击输入区上方的**精读笔记卡**，或在 LeetCode 页点击**刷题指导卡**，按需勾选拆解方向、网页高亮与段落引用。
+- **用法二：对任意网页或划选文本按需生成**——在 Safari 里划选一段正文，在侧栏发问*“用 A2UI 做一个互动小测验 / 学习清单 / 方案对比表”*，点击卡片按钮后选择结果会以结构化 JSON 直接回传下一轮对话。
 
 ---
 

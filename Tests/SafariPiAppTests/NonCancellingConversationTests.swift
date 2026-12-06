@@ -455,4 +455,35 @@ import SafariPiCore
         #expect(f.backend.conversationScope == "standalone" && f.backend.transcript.isStreaming)
         #expect(f.mutationCommands.isEmpty && f.backend.displayedConversationScope == c)
     }
+
+    @Test func piRpcGracefullyHandlesForeignAcpBookmarkAndIntroOnlyArchivesWithoutSessionBindingError() async throws {
+        let f = NativeConversationFixture(); defer { f.cleanup() }
+        // 1. Archive saved under an ACP backend (.json bookmark) should switch cleanly under Pi (.piRpc)
+        let foreignScope = UUID().uuidString
+        let foreignBookmark = f.root.appendingPathComponent("acp-scope-\(foreignScope).json").path
+        var foreignTranscript = PiChatTranscript()
+        foreignTranscript.appendLocalUserMessage(displayText: "Asked under AGY")
+        try f.archive.save(foreignTranscript, key: foreignScope, ephemeral: false, sessionFile: foreignBookmark, context: nil)
+
+        // 2. Archive containing only a proactive intro (no user turns, no sessionFile)
+        let introScope = UUID().uuidString
+        var introTranscript = PiChatTranscript()
+        introTranscript.apply(.messageEnd(.init(role: "assistant", text: "Page summary", blocks: [.text("Page summary")], stopReason: "stop")))
+        try f.archive.save(introTranscript, key: introScope, ephemeral: false, sessionFile: nil, context: nil)
+
+        // Use non-ephemeral mode on Pi backend for this check
+        f.backend.ephemeralSession = false
+        await f.backend.selectBackend(.pi)
+        f.backend.seedFixtureNativeBinding()
+
+        f.backend.requestConversation(foreignScope)
+        await f.backend.awaitFixtureScopeTask()
+        #expect(f.backend.conversationScope == foreignScope)
+        #expect(f.backend.conversationError == nil)
+
+        f.backend.requestConversation(introScope)
+        await f.backend.awaitFixtureScopeTask()
+        #expect(f.backend.conversationScope == introScope)
+        #expect(f.backend.conversationError == nil)
+    }
 }

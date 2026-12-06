@@ -7,7 +7,7 @@ import { installAnalysis } from "./safari-analysis.mjs";
 import { searchRoute, searchSummary, publicURL, publicWeb } from "./safari-public-search.mjs";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { resolve, sep } from "node:path";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 const scopeKey = Symbol.for('safapi.scopes.v1');
 const scopes = (globalThis as any)[scopeKey] ||= {active:'standalone', states:new Map(), pending:null,epoch:0};
 function scopeAck(ctx:any,id:string){const file=ctx.sessionManager.getSessionFile();ctx.ui.notify(JSON.stringify({protocol:'safapi-scope/1',id,sessionFile:file??null,ephemeral:!file}),'info');}
@@ -78,10 +78,16 @@ export default function (pi: ExtensionAPI) {
     if(encodedPath){
       if(encodedPath.length>8192)throw new Error('Invalid session bookmark');
       const candidate=Buffer.from(encodedPath,'base64').toString('utf8');
-      const root=realpathSync(ctx.sessionManager.getSessionDir());
-      const path=realpathSync(candidate);
-      if(!path.startsWith(root+sep)||!path.endsWith('.jsonl'))throw new Error('Session bookmark is outside the private sessions directory');
-      restoredFile=path;
+      if(existsSync(candidate)){
+        const root=realpathSync(ctx.sessionManager.getSessionDir());
+        const path=realpathSync(candidate);
+        if(!path.startsWith(root+sep))throw new Error('Session bookmark is outside the private sessions directory');
+        if(path.endsWith('.jsonl')){
+          restoredFile=path;
+        }else if(!path.endsWith('.json')){
+          throw new Error('Session bookmark is outside the private sessions directory');
+        }
+      }
     }
     if(id!=='standalone' && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))throw new Error('Invalid conversation scope');
     if(scopes.active!==id||restoredFile){scopes.epoch++;for(const key of ['safapi.learning.v1','safapi.chapters.v1','safapi.analysis.v1','safapi.originalSearch.v1'])(globalThis as any)[Symbol.for(key)]?.job?.controller.abort();const txJobs=(globalThis as any)[Symbol.for('safapi.translate.v1')]?.jobs;if(txJobs)for(const job of txJobs.values())job.controller.abort();}
