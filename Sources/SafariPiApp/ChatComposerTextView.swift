@@ -1,6 +1,7 @@
 import AppKit
 import SafariPiCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum ComposerSubmitMode {
     case `default`
@@ -9,6 +10,9 @@ enum ComposerSubmitMode {
 
 final class ComposerNSTextView: NSTextView {
     var onSubmit: ((ComposerSubmitMode) -> Void)?
+    var onPasteImages: (([NSImage]) -> Void)?
+    var onDropOrPasteFiles: (([URL]) -> Void)?
+    var onDragHoverChanged: ((Bool) -> Void)?
 
     override func keyDown(with event: NSEvent) {
         // Never intercept Return while a Chinese/Japanese/Korean IME has an active marked-text session.
@@ -35,6 +39,55 @@ final class ComposerNSTextView: NSTextView {
 
         super.keyDown(with: event)
     }
+
+    override func paste(_ sender: Any?) {
+        let pb = NSPasteboard.general
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           !urls.isEmpty {
+            onDropOrPasteFiles?(urls)
+            return
+        }
+        let hasPlainText = (pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+        if !hasPlainText,
+           let images = pb.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage],
+           !images.isEmpty {
+            onPasteImages?(images)
+            return
+        }
+        super.paste(sender)
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let pb = sender.draggingPasteboard
+        let hasFiles = (pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL])?.isEmpty == false
+        let hasImages = pb.canReadObject(forClasses: [NSImage.self], options: nil)
+        if hasFiles || hasImages {
+            onDragHoverChanged?(true)
+            return .copy
+        }
+        return super.draggingEntered(sender)
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        onDragHoverChanged?(false)
+        super.draggingExited(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        onDragHoverChanged?(false)
+        let pb = sender.draggingPasteboard
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           !urls.isEmpty {
+            onDropOrPasteFiles?(urls)
+            return true
+        }
+        if let images = pb.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage],
+           !images.isEmpty {
+            onPasteImages?(images)
+            return true
+        }
+        return super.performDragOperation(sender)
+    }
 }
 
 struct ChatComposerTextView: NSViewRepresentable {
@@ -44,6 +97,9 @@ struct ChatComposerTextView: NSViewRepresentable {
     @Binding var measuredHeight: CGFloat
     var focusNonce: UUID = UUID()
     let placeholder: String
+    var onPasteImages: (([NSImage]) -> Void)? = nil
+    var onDropOrPasteFiles: (([URL]) -> Void)? = nil
+    var onDragHoverChanged: ((Bool) -> Void)? = nil
     let onSubmit: (ComposerSubmitMode) -> Void
 
     private let minHeight: CGFloat = 32
@@ -78,8 +134,18 @@ struct ChatComposerTextView: NSViewRepresentable {
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
         textView.textContainer?.containerSize = NSSize(width: 240, height: CGFloat.greatestFiniteMagnitude)
+        textView.registerForDraggedTypes([.fileURL, .png, .tiff])
         textView.onSubmit = { mode in
             context.coordinator.parent.onSubmit(mode)
+        }
+        textView.onPasteImages = { imgs in
+            context.coordinator.parent.onPasteImages?(imgs)
+        }
+        textView.onDropOrPasteFiles = { urls in
+            context.coordinator.parent.onDropOrPasteFiles?(urls)
+        }
+        textView.onDragHoverChanged = { hovering in
+            context.coordinator.parent.onDragHoverChanged?(hovering)
         }
 
         scrollView.documentView = textView
@@ -96,6 +162,15 @@ struct ChatComposerTextView: NSViewRepresentable {
         guard let textView = context.coordinator.textView else { return }
         textView.onSubmit = { mode in
             context.coordinator.parent.onSubmit(mode)
+        }
+        textView.onPasteImages = { imgs in
+            context.coordinator.parent.onPasteImages?(imgs)
+        }
+        textView.onDropOrPasteFiles = { urls in
+            context.coordinator.parent.onDropOrPasteFiles?(urls)
+        }
+        textView.onDragHoverChanged = { hovering in
+            context.coordinator.parent.onDragHoverChanged?(hovering)
         }
 
         let wantedFont = SafaPiFont.nsFont(size: fontSize, family: fontFamily)
@@ -157,6 +232,9 @@ struct ChatComposerField: View {
     @Binding var text: String
     var focusNonce: UUID = UUID()
     let placeholder: String
+    var onPasteImages: (([NSImage]) -> Void)? = nil
+    var onDropOrPasteFiles: (([URL]) -> Void)? = nil
+    var onDragHoverChanged: ((Bool) -> Void)? = nil
     let onSubmit: (ComposerSubmitMode) -> Void
 
     @State private var measuredHeight: CGFloat = 32
@@ -176,6 +254,9 @@ struct ChatComposerField: View {
                 measuredHeight: $measuredHeight,
                 focusNonce: focusNonce,
                 placeholder: placeholder,
+                onPasteImages: onPasteImages,
+                onDropOrPasteFiles: onDropOrPasteFiles,
+                onDragHoverChanged: onDragHoverChanged,
                 onSubmit: onSubmit
             )
             .frame(height: measuredHeight)

@@ -195,6 +195,33 @@ final class SafariTabMonitor: ObservableObject {
         }
     }
 
+    private func inheritDerivedTabsIfNeeded(
+        previousTabs: [TrackedTabInfo],
+        previousActiveTab: TrackedTabInfo?,
+        previousScope: String,
+        previousHasWorkspace: Bool
+    ) {
+        guard workspace.activeNativeTabGroup == nil,
+              let sourceTab = previousActiveTab,
+              previousHasWorkspace || workspace.topic(for: sourceTab) != nil else { return }
+        let derived = DerivedTabDetector.detectNewDerivedTabs(
+            previousTabs: previousTabs,
+            previousActiveTab: sourceTab,
+            currentTabs: registry.tabs,
+            currentActiveTab: registry.activeTab
+        )
+        for tab in derived {
+            workspace.linkOpenedTab(
+                sourceTab: sourceTab,
+                sourceScope: previousScope,
+                openedWindowID: tab.windowId,
+                openedTabIndex: tab.tabIndex,
+                openedURL: tab.url,
+                registry: registry
+            )
+        }
+    }
+
     private func syncWorkspaceWithCurrentTabs() {
         // Core navigation/conversations depend only on native Safari metadata.
         // Do not promote optional research snapshots into physical identity.
@@ -359,7 +386,10 @@ final class SafariTabMonitor: ObservableObject {
                     throw SafariContextError.executionFailed("锁定窗口不是 Safari 当前窗口；请切回该窗口或解除锁定后读取。")
                 }
                 let previous = self.registry.activeTab?.url
+                let previousActiveTab = self.registry.activeTab
                 let previousTabs = self.registry.tabs
+                let previousScope = self.workspace.scopeID
+                let previousHasWorkspace = self.workspace.workspaceFolderPath != nil
                 // CG geometry is only a presentation hint, not a Safari scripting ID.
                 // Read Safari's native current window and fence admission across switches.
                 if workspace {
@@ -369,6 +399,7 @@ final class SafariTabMonitor: ObservableObject {
                     guard !Task.isCancelled, force || self.mayReadAutomatically else { return false }
                     _ = self.registry.update(from: snapshot)
                     self.recordRecentlyClosedTabs(previous: previousTabs, current: self.registry.tabs)
+                    self.inheritDerivedTabsIfNeeded(previousTabs: previousTabs, previousActiveTab: previousActiveTab, previousScope: previousScope, previousHasWorkspace: previousHasWorkspace)
                     self.lastWorkspaceRefreshAt = Date()
                 } else {
                     guard let tab = try await WindowBoundRead.perform(stamp: stamp, current: { self.tracker.readStamp }, operation: {
@@ -379,7 +410,26 @@ final class SafariTabMonitor: ObservableObject {
                     if active?.id != tab.id || active?.url != tab.url || active?.title != tab.title {
                         _ = self.registry.updateActiveTab(tab)
                     }
-                    self.recentlyClosedTabs.removeAll { CompanionPrivacy.sameDocumentURL($0.url, tab.url) }
+                    if previousHasWorkspace,
+                       self.workspace.activeNativeTabGroup == nil,
+                       let prevActive = previousActiveTab,
+                       tab.windowId == prevActive.windowId,
+                       tab.tabIndex >= prevActive.tabIndex + 1,
+                       tab.tabIndex <= prevActive.tabIndex + 3,
+                       tab.url != prevActive.url,
+                       DerivedTabDetector.isTrackableTabURL(tab.url),
+                       !previousTabs.contains(where: { $0.windowId == tab.windowId && $0.url == tab.url }),
+                       let snapshot = try? await WindowBoundRead.perform(stamp: stamp, current: { self.tracker.readStamp }, operation: {
+                           try await self.bridge.fetchWorkspaceSnapshot(preferredWindowID: nil)
+                       }) {
+                        guard !Task.isCancelled, force || self.mayReadAutomatically else { return false }
+                        _ = self.registry.update(from: snapshot)
+                        self.recordRecentlyClosedTabs(previous: previousTabs, current: self.registry.tabs)
+                        self.inheritDerivedTabsIfNeeded(previousTabs: previousTabs, previousActiveTab: prevActive, previousScope: previousScope, previousHasWorkspace: true)
+                        self.lastWorkspaceRefreshAt = Date()
+                    } else {
+                        self.recentlyClosedTabs.removeAll { CompanionPrivacy.sameDocumentURL($0.url, tab.url) }
+                    }
                 }
                 if let tab = self.registry.activeTab, previous != tab.url {
                     self.sessionVisits.append(["title": tab.title, "url": tab.url, "visitedAt": ISO8601DateFormatter().string(from: Date())])
@@ -778,6 +828,11 @@ final class SafariTabMonitor: ObservableObject {
         }
         let scoped = workspace.contextTabs(registry)
         var awareness = "当前会话：\(workspace.title)；只默认提供当前会话或标签页组材料。其他无关标签页必须说明需要后按需查阅。\n" + scoped.map { "\($0.id)，\($0.title)，\($0.url)" }.joined(separator: "\n")
+        if let folderPath = workspace.workspaceFolderPath, !folderPath.isEmpty {
+            let folderName = URL(fileURLWithPath: folderPath).lastPathComponent
+            let display = WorkspacePathPolicy.displayPath(folderPath)
+            awareness += "\n[SafaPi Workspace: \(folderName) (\(display))]"
+        }
         awareness += "\nSafaPi page-context status (host): \(pageStatus)\n" + companion.learningContext()
         var attachedVideoTranscript = false
         if autoPageContext, let tab = registry.activeTab {
@@ -1066,7 +1121,8 @@ final class SafariTabMonitor: ObservableObject {
             inspectedPages.removeValue(forKey: tabId)
             let waitMs = min(3000, max(0, (args["waitMs"] as? Int) ?? (args["waitMs"] as? NSNumber)?.intValue ?? 600))
             if waitMs > 0 { try? await Task.sleep(for: .milliseconds(waitMs)) }
-            await refreshNow(force: true)
+            let needsWorkspaceDiff = workspace.workspaceFolderPath != nil || workspace.topic(for: tab) != nil
+            await refreshNow(force: true, workspace: needsWorkspaceDiff)
             let afterTab = registry.tab(id: tab.id)
             let urlBefore = tab.url
             let urlAfter = afterTab?.url ?? (data["url"] as? String ?? tab.url)

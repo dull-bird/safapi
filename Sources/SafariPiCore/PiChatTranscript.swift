@@ -5,6 +5,10 @@ public struct ChatAttachmentSummary: Identifiable, Equatable, Sendable, Codable 
         case tabLink
         case pageBody
         case workspaceTabs
+        case image
+        case video
+        case audio
+        case file
     }
 
     public let id: String

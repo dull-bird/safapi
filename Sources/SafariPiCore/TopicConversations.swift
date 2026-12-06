@@ -176,6 +176,18 @@ public struct TopicConversations: Sendable {
         }
     }
 
+    /// Removes a specific tab from its current linked topic lineage without disturbing other members.
+    public mutating func unlinkPage(tab: TrackedTabInfo) {
+        let key = "\(tab.windowId)\n\(tab.url)"
+        pages.removeValue(forKey: key)
+        pendingLinkedTabs.removeAll { $0.windowID == tab.windowId && ($0.tabIndex == tab.tabIndex || $0.initialURL == tab.url) }
+    }
+
+    /// Counts live tabs belonging to the specified topic scope in the provided snapshot.
+    public func linkedMemberCount(of topicID: String, in tabs: [TrackedTabInfo]) -> Int {
+        members(of: topicID, in: tabs).count
+    }
+
     /// Removes all in-memory references to a deleted conversation scope.
     public mutating func forgetScope(_ scopeID: String) {
         topics.removeAll { $0.id == scopeID }

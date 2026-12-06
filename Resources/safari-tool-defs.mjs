@@ -410,6 +410,122 @@ export const SAFARI_TOOL_DEFS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'workspace_list',
+    operation: 'workspace_list',
+    readOnly: true,
+    description: 'List files and subdirectories inside the bound local workspace folder for the active conversation. Fails if no workspace folder is bound.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', maxLength: 1000 },
+        depth: { type: 'integer', minimum: 1, maximum: 4 },
+        limit: { type: 'integer', minimum: 1, maximum: 200 },
+        includeHidden: { type: 'boolean' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'workspace_read',
+    operation: 'workspace_read',
+    readOnly: true,
+    description: 'Read a UTF-8 file inside the bound local workspace folder (or a file staged via <attached_files> for the current chat) with optional line range.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', minLength: 1, maxLength: 1000 },
+        startLine: { type: 'integer', minimum: 1, maximum: 1000000 },
+        endLine: { type: 'integer', minimum: 1, maximum: 1000000 },
+        maxChars: { type: 'integer', minimum: 200, maximum: 40000 },
+      },
+      required: ['path'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'workspace_search',
+    operation: 'workspace_search',
+    readOnly: true,
+    description: 'Search text or regex matches across non-binary files inside the bound local workspace folder.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', minLength: 1, maxLength: 500 },
+        path: { type: 'string', maxLength: 1000 },
+        isRegex: { type: 'boolean' },
+        caseSensitive: { type: 'boolean' },
+        limit: { type: 'integer', minimum: 1, maximum: 50 },
+      },
+      required: ['query'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'workspace_write',
+    operation: 'workspace_write',
+    readOnly: false,
+    description: 'Create, overwrite, or append a UTF-8 file strictly inside the bound local workspace folder. Requires Browser Control mode and a bound workspace.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', minLength: 1, maxLength: 1000 },
+        content: { type: 'string', maxLength: 524288 },
+        mode: { type: 'string', enum: ['overwrite', 'create_only', 'append'] },
+      },
+      required: ['path', 'content'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'workspace_edit',
+    operation: 'workspace_edit',
+    readOnly: false,
+    description: 'Replace an exact text target in an existing file inside the bound local workspace folder. Fails on ambiguous multiple matches unless replaceAll is true.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', minLength: 1, maxLength: 1000 },
+        target: { type: 'string', minLength: 1, maxLength: 131072 },
+        replacement: { type: 'string', maxLength: 131072 },
+        replaceAll: { type: 'boolean' },
+      },
+      required: ['path', 'target', 'replacement'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'workspace_delete',
+    operation: 'workspace_delete',
+    readOnly: false,
+    description: 'Move a file or subdirectory inside the bound local workspace folder to macOS Trash after explicit inline user confirmation. Refuses deleting the workspace root.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', minLength: 1, maxLength: 1000 },
+        reason: { type: 'string', maxLength: 300 },
+      },
+      required: ['path'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'workspace_run_command',
+    operation: 'workspace_run_command',
+    readOnly: false,
+    description: 'Execute a bounded shell command inside the bound local workspace directory after explicit inline user confirmation.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        command: { type: 'string', minLength: 1, maxLength: 4000 },
+        relativeCwd: { type: 'string', maxLength: 1000 },
+        timeoutSeconds: { type: 'integer', minimum: 1, maximum: 120 },
+        reason: { type: 'string', maxLength: 300 },
+      },
+      required: ['command'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 export const SAFARI_TOOL_BY_NAME = new Map(SAFARI_TOOL_DEFS.map(t => [t.name, t]));

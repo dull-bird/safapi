@@ -21,6 +21,8 @@ struct ConversationRecord: Identifiable, Codable, Equatable, Sendable {
     var createdAt: Date
     var updatedAt: Date
     var sessionFile: String?
+    var workspaceFolderPath: String? = nil
+    var linkedPageKeys: [String]? = nil
 }
 
 enum ConversationHistoryScopeFilter: String, CaseIterable, Identifiable {
@@ -47,6 +49,17 @@ private struct ConversationArchiveIndex: Codable {
     var version: Int = 1
     var records: [String: ConversationRecord] = [:]
     var activeBindings: [String: String] = [:]
+    var workspaceBindings: [String: String] = [:]
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        records = try c.decodeIfPresent([String: ConversationRecord].self, forKey: .records) ?? [:]
+        activeBindings = try c.decodeIfPresent([String: String].self, forKey: .activeBindings) ?? [:]
+        workspaceBindings = try c.decodeIfPresent([String: String].self, forKey: .workspaceBindings) ?? [:]
+    }
 }
 
 @MainActor
@@ -55,6 +68,7 @@ final class ConversationArchive: ObservableObject {
 
     private let root: URL
     private let sessionsRoot: URL
+    private let attachmentsRoot: URL
     private var transient: [String: Data] = [:]
     private var transientIndex = ConversationArchiveIndex()
     private var persistentIndex = ConversationArchiveIndex()
@@ -62,10 +76,12 @@ final class ConversationArchive: ObservableObject {
 
     init(
         root: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/SafariPi/conversations"),
-        sessionsRoot: URL? = nil
+        sessionsRoot: URL? = nil,
+        attachmentsRoot: URL? = nil
     ) {
         self.root = root
         self.sessionsRoot = sessionsRoot ?? root.deletingLastPathComponent().appendingPathComponent("sessions")
+        self.attachmentsRoot = attachmentsRoot ?? root.deletingLastPathComponent().appendingPathComponent("attachments")
     }
 
     private func file(_ key: String) throws -> URL {
@@ -129,6 +145,9 @@ final class ConversationArchive: ObservableObject {
             } else {
                 transientIndex.records.removeValue(forKey: key)
             }
+            if let ws = record.workspaceFolderPath, !ws.isEmpty {
+                transientIndex.workspaceBindings[key] = ws
+            }
             revision += 1
             return
         }
@@ -141,6 +160,9 @@ final class ConversationArchive: ObservableObject {
             persistentIndex.records[key] = record
         } else {
             persistentIndex.records.removeValue(forKey: key)
+        }
+        if let ws = record.workspaceFolderPath, !ws.isEmpty {
+            persistentIndex.workspaceBindings[key] = ws
         }
         try? persistIndexLocked()
         revision += 1
@@ -189,6 +211,155 @@ final class ConversationArchive: ObservableObject {
         persistentIndex.activeBindings[bindingKey] = scopeID
         try? persistIndexLocked()
         revision += 1
+    }
+
+    func workspaceFolder(for key: String, ephemeral: Bool) -> String? {
+        if ephemeral {
+            return transientIndex.workspaceBindings[key] ?? transientIndex.records[key]?.workspaceFolderPath
+        }
+        ensurePersistentIndexLoaded()
+        return persistentIndex.workspaceBindings[key] ?? persistentIndex.records[key]?.workspaceFolderPath
+    }
+
+    func setWorkspaceFolder(
+        _ path: String?,
+        for key: String,
+        ephemeral: Bool
+    ) throws {
+        guard Self.isValidScopeKey(key) else { throw CocoaError(.fileWriteInvalidFileName) }
+        let validated: String?
+        if let path, !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            validated = try WorkspacePathPolicy.validateWorkspaceRoot(path).get().path
+        } else {
+            validated = nil
+        }
+
+        if ephemeral {
+            if let validated {
+                transientIndex.workspaceBindings[key] = validated
+            } else {
+                transientIndex.workspaceBindings.removeValue(forKey: key)
+            }
+            if var rec = transientIndex.records[key] {
+                rec.workspaceFolderPath = validated
+                transientIndex.records[key] = rec
+            }
+            revision += 1
+            return
+        }
+
+        ensurePersistentIndexLoaded()
+        if let validated {
+            persistentIndex.workspaceBindings[key] = validated
+        } else {
+            persistentIndex.workspaceBindings.removeValue(forKey: key)
+        }
+        if var rec = persistentIndex.records[key] {
+            rec.workspaceFolderPath = validated
+            persistentIndex.records[key] = rec
+        }
+        let target = try file(key)
+        if FileManager.default.fileExists(atPath: target.path), var saved = try? load(key: key, ephemeral: false) {
+            if var meta = saved.metadata {
+                meta.workspaceFolderPath = validated
+                saved.metadata = meta
+                if let encoded = try? JSONEncoder().encode(saved), encoded.count <= 8_000_000 {
+                    try? encoded.write(to: target, options: .atomic)
+                    try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
+                }
+            }
+        }
+        try? persistIndexLocked()
+        revision += 1
+    }
+
+    func recordLinkedPageKey(_ pageKey: String, for scopeID: String, ephemeral: Bool) {
+        guard Self.isValidScopeKey(scopeID), !pageKey.isEmpty else { return }
+        setActiveScope(scopeID, forBinding: "page:" + pageKey, ephemeral: ephemeral)
+        if ephemeral {
+            guard var rec = transientIndex.records[scopeID] else { return }
+            var keys = rec.linkedPageKeys ?? []
+            if !keys.contains(pageKey) {
+                keys.append(pageKey)
+                rec.linkedPageKeys = Array(keys.suffix(32))
+                transientIndex.records[scopeID] = rec
+                revision += 1
+            }
+            return
+        }
+        ensurePersistentIndexLoaded()
+        guard var rec = persistentIndex.records[scopeID] else { return }
+        var keys = rec.linkedPageKeys ?? []
+        if !keys.contains(pageKey) {
+            keys.append(pageKey)
+            rec.linkedPageKeys = Array(keys.suffix(32))
+            persistentIndex.records[scopeID] = rec
+            try? persistIndexLocked()
+            revision += 1
+        }
+    }
+
+    func removeLinkedPageKey(_ pageKey: String, for scopeID: String, ephemeral: Bool) {
+        guard !pageKey.isEmpty else { return }
+        let bKey = "page:" + pageKey
+        if activeScope(forBinding: bKey, ephemeral: ephemeral) == scopeID {
+            clearBinding(bKey, ephemeral: ephemeral)
+        }
+        if ephemeral {
+            if var rec = transientIndex.records[scopeID], var keys = rec.linkedPageKeys {
+                keys.removeAll { $0 == pageKey }
+                rec.linkedPageKeys = keys.isEmpty ? nil : keys
+                transientIndex.records[scopeID] = rec
+                revision += 1
+            }
+            return
+        }
+        ensurePersistentIndexLoaded()
+        if var rec = persistentIndex.records[scopeID], var keys = rec.linkedPageKeys {
+            keys.removeAll { $0 == pageKey }
+            rec.linkedPageKeys = keys.isEmpty ? nil : keys
+            persistentIndex.records[scopeID] = rec
+            try? persistIndexLocked()
+            revision += 1
+        }
+    }
+
+    func recentWorkspaceRecords(ephemeral: Bool, limit: Int = 6) -> [ConversationRecord] {
+        if ephemeral {
+            return transientIndex.records.values
+                .filter { ($0.workspaceFolderPath ?? transientIndex.workspaceBindings[$0.id]) != nil }
+                .sorted { $0.updatedAt > $1.updatedAt }
+                .prefix(limit)
+                .map { $0 }
+        }
+        ensurePersistentIndexLoaded()
+        var merged: [String: ConversationRecord] = [:]
+        for (id, folder) in persistentIndex.workspaceBindings {
+            if var rec = persistentIndex.records[id] {
+                rec.workspaceFolderPath = folder
+                merged[id] = rec
+            } else {
+                merged[id] = ConversationRecord(
+                    id: id,
+                    title: URL(fileURLWithPath: folder).lastPathComponent,
+                    preview: WorkspacePathPolicy.displayPath(folder),
+                    pageKey: nil,
+                    siteHost: nil,
+                    pageURL: nil,
+                    nativeTabGroup: nil,
+                    messageCount: 0,
+                    userMessageCount: 0,
+                    createdAt: Date(),
+                    updatedAt: Date(),
+                    sessionFile: nil,
+                    workspaceFolderPath: folder
+                )
+            }
+        }
+        for rec in persistentIndex.records.values where rec.workspaceFolderPath != nil && merged[rec.id] == nil {
+            merged[rec.id] = rec
+        }
+        return merged.values.sorted { $0.updatedAt > $1.updatedAt }.prefix(limit).map { $0 }
     }
 
     func clearBinding(_ bindingKey: String, ephemeral: Bool) {
@@ -285,6 +456,8 @@ final class ConversationArchive: ObservableObject {
             transient.removeValue(forKey: key)
             transientIndex.records.removeValue(forKey: key)
             transientIndex.activeBindings = transientIndex.activeBindings.filter { $0.value != key }
+            transientIndex.workspaceBindings.removeValue(forKey: key)
+            AttachmentStagingService(rootDirectory: attachmentsRoot).removeAttachments(for: key)
             revision += 1
             return
         }
@@ -300,6 +473,8 @@ final class ConversationArchive: ObservableObject {
             try FileManager.default.removeItem(at: target)
         }
         persistentIndex.activeBindings = persistentIndex.activeBindings.filter { $0.value != key }
+        persistentIndex.workspaceBindings.removeValue(forKey: key)
+        AttachmentStagingService(rootDirectory: attachmentsRoot).removeAttachments(for: key)
         try? persistIndexLocked()
 
         if let sessionPath, !sessionPath.isEmpty {
@@ -366,7 +541,14 @@ final class ConversationArchive: ObservableObject {
                 }
             }
 
-            // Prune deleted archive files from index.
+            // Backfill workspaceBindings from recovered metadata if missing.
+            for rec in loaded.records.values {
+                if let ws = rec.workspaceFolderPath, !ws.isEmpty, loaded.workspaceBindings[rec.id] == nil {
+                    loaded.workspaceBindings[rec.id] = ws
+                    changed = true
+                }
+            }
+            // Prune deleted archive files from index (keep records with no messages only if bound? No, records store messageCount > 0; workspaceBindings stays).
             for existingKey in Array(loaded.records.keys) where !presentKeys.contains(existingKey) {
                 loaded.records.removeValue(forKey: existingKey)
                 changed = true
@@ -502,6 +684,8 @@ final class ConversationArchive: ObservableObject {
         let createdAt = existing?.createdAt ?? timestamps.min() ?? fallbackDate
         let updatedAt = max(existing?.updatedAt ?? .distantPast, timestamps.max() ?? fallbackDate)
 
+        let boundFolder = existing?.workspaceFolderPath ?? (existing == nil ? persistentIndex.workspaceBindings[key] : nil)
+
         return ConversationRecord(
             id: key,
             title: title,
@@ -514,7 +698,9 @@ final class ConversationArchive: ObservableObject {
             userMessageCount: userEntries.count,
             createdAt: createdAt,
             updatedAt: updatedAt,
-            sessionFile: sessionFile
+            sessionFile: sessionFile,
+            workspaceFolderPath: boundFolder,
+            linkedPageKeys: existing?.linkedPageKeys
         )
     }
 

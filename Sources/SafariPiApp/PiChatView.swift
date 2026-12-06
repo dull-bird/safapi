@@ -1,6 +1,7 @@
 import AppKit
 import SafariPiCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct PiChatView: View {
     @ObservedObject var piBackend: PiRpcClient
@@ -38,6 +39,8 @@ struct PiChatView: View {
     @State private var historyPage = 0
     @State private var pendingDiscussion: DiscussionMemoryCandidate?
     @State private var usedQuickActionIDs: Set<String> = []
+    @State private var isComposerDropTargeted: Bool = false
+    private let attachmentStaging = AttachmentStagingService()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -443,8 +446,19 @@ struct PiChatView: View {
                         ForEach(stagedAttachments) { item in
                             let summary = item.summary(for: lang)
                             HStack(spacing: 4) {
-                                Image(systemName: iconName(for: summary.kind))
-                                    .safapiFont(.small)
+                                if case .localFile(let file) = item,
+                                   (file.kind == .image || file.kind == .video),
+                                   let thumbPath = file.previewImagePaths.first,
+                                   let nsThumb = NSImage(contentsOfFile: thumbPath) {
+                                    Image(nsImage: nsThumb)
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(width: 18, height: 18)
+                                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                                } else {
+                                    Image(systemName: iconName(for: summary.kind))
+                                        .safapiFont(.small)
+                                }
                                 Text(summary.label)
                                     .safapiFont(.small)
                                     .lineLimit(1)
@@ -482,11 +496,23 @@ struct PiChatView: View {
             }
 
             VStack(spacing: 4) {
-                ChatComposerField(text: $draft, focusNonce: composerFocusNonce, placeholder: piBackend.displayedTranscript.isStreaming ? L10n.t("顺着往下问…", "Ask a follow-up…", lang) : L10n.t("想聊点什么？直接问就行…", "Ask anything about this page…", lang)) { mode in
+                ChatComposerField(
+                    text: $draft,
+                    focusNonce: composerFocusNonce,
+                    placeholder: piBackend.displayedTranscript.isStreaming
+                        ? L10n.t("顺着往下问…", "Ask a follow-up…", lang)
+                        : L10n.t("想聊点什么？可粘贴截图或拖入文件/文件夹…", "Ask anything, paste screenshots, or drop files/folders…", lang),
+                    onPasteImages: { handlePastedImages($0) },
+                    onDropOrPasteFiles: { handleDroppedOrPickedURLs($0) },
+                    onDragHoverChanged: { isComposerDropTargeted = $0 }
+                ) { mode in
                     submitDraft(streamingBehavior: mode == .steer ? .steer : nil)
                 }
                 HStack(alignment: .center, spacing: 8) {
                     Menu {
+                        Button(L10n.t("上传图片或文件…", "Attach Images or Files…", lang)) { openAttachmentFilePicker() }
+                        Button(L10n.t("绑定工作区文件夹…", "Bind Workspace Folder…", lang)) { openWorkspaceFolderPicker() }
+                        Divider()
                         Button(L10n.t("加入当前选中文字 (⌥⇧A)", "Add Current Selection (⌥⇧A)", lang)) { startSelectionCapture() }
                         Button(L10n.t("添加当前页引用", "Attach Page Excerpt", lang)) { startAttachmentCapture(body: true) }
                         Button(L10n.t("添加网页链接", "Attach Page Link", lang)) { startAttachmentCapture(body: false) }
@@ -499,7 +525,7 @@ struct PiChatView: View {
                     }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                     .accessibilityLabel(L10n.t("添加", "Attach", lang))
-                    .help(L10n.t("添加引用、网页链接或浏览标签页", "Attach quote, page context, or browse tabs", lang))
+                    .help(L10n.t("上传图片/文件、绑定工作区或添加网页引用", "Attach images/files, bind workspace, or attach webpage context", lang))
                     .disabled(piBackend.isSwitchingConversation || piBackend.isStoppingNativeConversation)
 
                     Menu {
@@ -575,7 +601,10 @@ struct PiChatView: View {
             }
             .padding(5)
             .background(SafaPiTheme.surface, in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(SafaPiTheme.line, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(isComposerDropTargeted ? SafaPiTheme.accent : SafaPiTheme.line, lineWidth: isComposerDropTargeted ? 1.5 : 1))
+            .onDrop(of: [.fileURL], isTargeted: $isComposerDropTargeted) { providers in
+                loadDroppedFileURLs(from: providers)
+            }
         }
         .padding(10)
         .background(SafaPiTheme.paper)
@@ -598,6 +627,8 @@ struct PiChatView: View {
             return tabs.prefix(8).map(\.title).joined(separator: "\n")
         case .chatQuote(_, let text):
             return String(text.prefix(400))
+        case .localFile(let file):
+            return "\(file.fileName)\n\(file.summaryDetail(for: lang))\n\(WorkspacePathPolicy.displayPath(file.stagedPath))"
         }
     }
 
@@ -606,6 +637,10 @@ struct PiChatView: View {
         case .tabLink: return "link"
         case .pageBody: return "doc.text"
         case .workspaceTabs: return "square.stack"
+        case .image: return "photo"
+        case .video: return "film"
+        case .audio: return "waveform"
+        case .file: return "doc"
         }
     }
 
@@ -881,6 +916,123 @@ struct PiChatView: View {
             }
         }
     }
+
+    private func openAttachmentFilePicker() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = L10n.t("加入附件", "Attach", lang)
+        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        handleDroppedOrPickedURLs(panel.urls)
+    }
+
+    private func openWorkspaceFolderPicker() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = L10n.t("绑定为工作区", "Bind Workspace", lang)
+        if let current = tabMonitor.workspace.workspaceFolderPath {
+            panel.directoryURL = URL(fileURLWithPath: current)
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            contextError = nil
+            try tabMonitor.workspace.bindWorkspaceFolder(url, registry: tabMonitor.registry)
+        } catch {
+            contextError = .executionFailed(error.localizedDescription)
+        }
+    }
+
+    private func loadDroppedFileURLs(from providers: [NSItemProvider]) -> Bool {
+        let fileProviders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+        guard !fileProviders.isEmpty else { return false }
+        Task { @MainActor in
+            var urls: [URL] = []
+            for provider in fileProviders {
+                if let url = await loadFileURL(from: provider) {
+                    urls.append(url)
+                }
+            }
+            if !urls.isEmpty {
+                handleDroppedOrPickedURLs(urls)
+            }
+        }
+        return true
+    }
+
+    private func loadFileURL(from provider: NSItemProvider) async -> URL? {
+        await withCheckedContinuation { continuation in
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                if let url = item as? URL {
+                    continuation.resume(returning: url)
+                } else if let data = item as? Data,
+                          let str = String(data: data, encoding: .utf8),
+                          let url = URL(string: str) {
+                    continuation.resume(returning: url)
+                } else {
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
+    }
+
+    private func handleDroppedOrPickedURLs(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        if urls.count == 1, let single = urls.first {
+            let rv = try? single.resourceValues(forKeys: [.isDirectoryKey])
+            if rv?.isDirectory == true {
+                do {
+                    contextError = nil
+                    try tabMonitor.workspace.bindWorkspaceFolder(single, registry: tabMonitor.registry)
+                } catch {
+                    contextError = .executionFailed(error.localizedDescription)
+                }
+                return
+            }
+        }
+        guard !isCapturingContext, let origin = piBackend.captureConversationOrigin() else { return }
+        let nonce = UUID(); captureNonce = nonce; isCapturingContext = true; contextError = nil
+        let workspaceRoot = tabMonitor.workspace.workspaceFolderPath.map { URL(fileURLWithPath: $0) }
+        let staging = attachmentStaging
+        captureTask = Task {
+            defer { if captureNonce == nonce { isCapturingContext = false; captureTask = nil; captureNonce = nil } }
+            do {
+                let staged = try await staging.stageFiles(urls, scopeID: origin.scope, workspaceRoot: workspaceRoot)
+                guard captureNonce == nonce, piBackend.acceptsConversationOrigin(origin), !Task.isCancelled else { return }
+                for item in staged {
+                    onStageAttachment(.localFile(item))
+                }
+            } catch {
+                guard captureNonce == nonce, piBackend.acceptsConversationOrigin(origin), !Task.isCancelled else { return }
+                contextError = .executionFailed(error.localizedDescription)
+            }
+        }
+    }
+
+    private func handlePastedImages(_ images: [NSImage]) {
+        guard !images.isEmpty, !isCapturingContext, let origin = piBackend.captureConversationOrigin() else { return }
+        let nonce = UUID(); captureNonce = nonce; isCapturingContext = true; contextError = nil
+        let staging = attachmentStaging
+        captureTask = Task {
+            defer { if captureNonce == nonce { isCapturingContext = false; captureTask = nil; captureNonce = nil } }
+            do {
+                var staged: [LocalFileAttachment] = []
+                for img in images {
+                    staged.append(try await staging.stagePastedImage(img, scopeID: origin.scope))
+                }
+                guard captureNonce == nonce, piBackend.acceptsConversationOrigin(origin), !Task.isCancelled else { return }
+                for item in staged {
+                    onStageAttachment(.localFile(item))
+                }
+            } catch {
+                guard captureNonce == nonce, piBackend.acceptsConversationOrigin(origin), !Task.isCancelled else { return }
+                contextError = .executionFailed(error.localizedDescription)
+            }
+        }
+    }
 }
 
 // MARK: - Extension dialogs
@@ -899,21 +1051,35 @@ private struct ExtensionUIDialogCard: View {
                     .font(.subheadline.weight(.semibold))
             }
             if let msg = request.message, !msg.isEmpty {
-                Text(msg)
-                    .safapiFont()
-                    .foregroundStyle(.secondary)
+                if request.id.hasPrefix("host-confirm-") {
+                    Text(msg)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.primary)
+                        .textSelection(.enabled)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(SafaPiTheme.surface, in: RoundedRectangle(cornerRadius: 6))
+                } else {
+                    Text(msg)
+                        .safapiFont()
+                        .foregroundStyle(.secondary)
+                }
             }
 
             switch request.method {
             case "confirm":
                 HStack(spacing: 8) {
-                    Button(L10n.t("确认", "Allow", lang)) { onRespond(nil, true, false) }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
+                    Button(request.id.hasPrefix("host-confirm-") ? L10n.t("允许执行", "Allow", lang) : L10n.t("确认", "Allow", lang)) {
+                        onRespond(nil, true, false)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
                     Button(L10n.t("拒绝", "Deny", lang)) { onRespond(nil, false, false) }
                         .controlSize(.small)
-                    Button(L10n.t("取消", "Cancel", lang)) { onRespond(nil, nil, true) }
-                        .controlSize(.small)
+                    if !request.id.hasPrefix("host-confirm-") {
+                        Button(L10n.t("取消", "Cancel", lang)) { onRespond(nil, nil, true) }
+                            .controlSize(.small)
+                    }
                 }
 
             case "select":

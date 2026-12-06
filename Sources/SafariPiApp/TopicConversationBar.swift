@@ -1,3 +1,4 @@
+import AppKit
 import SafariPiCore
 import SwiftUI
 
@@ -8,6 +9,7 @@ struct TopicConversationBar: View {
     var translator: PageTranslationController? = nil
     var onNewConversation: () -> Void = {}
     @State private var showingHistory = false
+    @State private var workspaceError: String?
     @AppStorage(AppLanguage.defaultsKey) private var appLanguageRaw = AppLanguage.zhHans.rawValue
     private var lang: ResolvedAppLanguage { AppLanguage.from(raw: appLanguageRaw).resolved() }
 
@@ -75,10 +77,28 @@ struct TopicConversationBar: View {
                 }
             }
 
-            Text(contextBoundaryText)
-                .safapiFont(.small)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 6) {
+                Text(contextBoundaryText)
+                    .safapiFont(.small)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                workspaceFolderMenu
+            }
+
+            if let workspaceError, !workspaceError.isEmpty {
+                HStack(spacing: 6) {
+                    Text(workspaceError)
+                        .safapiFont(.small)
+                        .foregroundStyle(.orange)
+                        .lineLimit(2)
+                    Spacer(minLength: 4)
+                    Button(L10n.t("关闭", "Dismiss", lang)) {
+                        self.workspaceError = nil
+                    }
+                    .controlSize(.mini)
+                }
+            }
 
             if let translator, let txStatus = translator.statusMessage, !txStatus.isEmpty {
                 HStack(spacing: 6) {
@@ -158,6 +178,97 @@ struct TopicConversationBar: View {
             "Each webpage keeps its own thread; press ⌘N or click the top-right New button anytime to start fresh.",
             lang
         )
+    }
+
+    @ViewBuilder
+    private var workspaceFolderMenu: some View {
+        let folderPath = workspace.workspaceFolderPath
+        let linkedCount = workspace.linkedTabCount(in: tabs.registry)
+        Menu {
+            Button(L10n.t(folderPath == nil ? "选择工作区文件夹…" : "更换工作区文件夹…", folderPath == nil ? "Choose Workspace Folder…" : "Change Workspace Folder…", lang)) {
+                pickWorkspaceFolder()
+            }
+            if let folderPath {
+                Button(L10n.t("在访达中显示", "Reveal in Finder", lang)) {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: folderPath)])
+                }
+                if workspace.activeNativeTabGroup == nil && tabs.registry.activeTab != nil && linkedCount > 1 {
+                    Button(L10n.t("将当前页移出此工作区", "Detach Current Tab", lang)) {
+                        workspace.detachCurrentTabFromWorkspace(registry: tabs.registry)
+                    }
+                }
+                Divider()
+                Button(L10n.t("解绑工作区文件夹", "Unbind Workspace Folder", lang), role: .destructive) {
+                    workspaceError = nil
+                    workspace.clearWorkspaceFolder()
+                }
+            }
+            let recent = workspace.recentWorkspaceScopes().filter { $0.id != workspace.scopeID }
+            if !recent.isEmpty && workspace.activeNativeTabGroup == nil && tabs.registry.activeTab != nil {
+                Divider()
+                Menu(L10n.t("将当前页并入已有工作区", "Join Recent Workspace", lang)) {
+                    ForEach(recent) { rec in
+                        let name = rec.workspaceFolderPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? rec.title
+                        Button("\(name) (\(rec.title))") {
+                            workspaceError = nil
+                            workspace.joinCurrentTab(to: rec.id, registry: tabs.registry)
+                        }
+                    }
+                }
+            }
+        } label: {
+            if let folderPath {
+                let folderName = URL(fileURLWithPath: folderPath).lastPathComponent
+                let displayLabel = linkedCount > 1 ? "\(folderName) (\(linkedCount))" : folderName
+                HStack(spacing: 4) {
+                    Image(systemName: "folder.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                    Text(displayLabel)
+                        .safapiFont(.small, weight: .medium)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(SafaPiTheme.accent.opacity(0.12), in: Capsule())
+                .overlay(Capsule().stroke(SafaPiTheme.accent.opacity(0.32), lineWidth: 0.75))
+                .foregroundStyle(SafaPiTheme.accent)
+            } else {
+                HStack(spacing: 4) {
+                    Image(systemName: "folder.badge.plus")
+                        .font(.system(size: 10, weight: .medium))
+                    Text(L10n.t("工作区", "Workspace", lang))
+                        .safapiFont(.small)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(SafaPiTheme.tint, in: Capsule())
+                .foregroundStyle(.secondary)
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help(folderPath.map { WorkspacePathPolicy.displayPath($0) } ?? L10n.t("为当前标签页及其衍生标签绑定本地工作区文件夹", "Bind a local workspace folder to this tab and its derived tabs", lang))
+    }
+
+    private func pickWorkspaceFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = L10n.t("绑定为工作区", "Bind Workspace", lang)
+        if let current = workspace.workspaceFolderPath {
+            panel.directoryURL = URL(fileURLWithPath: current)
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            workspaceError = nil
+            try workspace.bindWorkspaceFolder(url, registry: tabs.registry)
+        } catch {
+            workspaceError = error.localizedDescription
+        }
     }
 }
 

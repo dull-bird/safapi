@@ -351,6 +351,8 @@ public enum PiRpcEncoder {
     public static func prompt(
         id: String,
         message: String,
+        images: [PromptImageBlock] = [],
+        audio: [PromptAudioBlock] = [],
         streamingBehavior: PiStreamingBehavior? = nil
     ) throws -> Data {
         var dict: [String: Any] = [
@@ -358,18 +360,32 @@ public enum PiRpcEncoder {
             "type": "prompt",
             "message": message
         ]
+        if !images.isEmpty {
+            dict["images"] = images.map(\.dictionary)
+        }
+        if !audio.isEmpty {
+            dict["audio"] = audio.map(\.dictionary)
+        }
         if let streamingBehavior {
             dict["streamingBehavior"] = streamingBehavior.rawValue
         }
         return try encodeLine(dict)
     }
 
-    public static func steer(id: String, message: String) throws -> Data {
-        try encodeLine(["id": id, "type": "steer", "message": message])
+    public static func steer(id: String, message: String, images: [PromptImageBlock] = []) throws -> Data {
+        var dict: [String: Any] = ["id": id, "type": "steer", "message": message]
+        if !images.isEmpty {
+            dict["images"] = images.map(\.dictionary)
+        }
+        return try encodeLine(dict)
     }
 
-    public static func followUp(id: String, message: String) throws -> Data {
-        try encodeLine(["id": id, "type": "follow_up", "message": message])
+    public static func followUp(id: String, message: String, images: [PromptImageBlock] = []) throws -> Data {
+        var dict: [String: Any] = ["id": id, "type": "follow_up", "message": message]
+        if !images.isEmpty {
+            dict["images"] = images.map(\.dictionary)
+        }
+        return try encodeLine(dict)
     }
 
     public static func abort(id: String) throws -> Data {

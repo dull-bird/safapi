@@ -9,7 +9,7 @@ import Testing
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { defaults.removePersistentDomain(forName: name); try? FileManager.default.removeItem(at: root) }
         let client = PiRpcClient(preferences: CompanionPreferences(defaults: defaults), conversations: ConversationArchive(root: root))
-        for command in ["/safapi-scope standalone", "/safapi-decision test", "/safapi-intro prepare", "/safapi-video-chapters prepare", "/safapi-original-search {}", "/safapi-analysis enable", "/safari-pi-selftest"] {
+        for command in ["/safapi-scope standalone", "/safapi-workspace none", "/safapi-translate batch", "/safapi-decision test", "/safapi-intro prepare", "/safapi-video-chapters prepare", "/safapi-original-search {}", "/safapi-analysis enable", "/safari-pi-selftest"] {
             let accepted = await client.sendPrompt(userText: command, attachments: [])
             #expect(!accepted && client.childPID == nil && client.connectionState == .stopped)
         }

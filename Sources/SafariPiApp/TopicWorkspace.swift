@@ -9,6 +9,7 @@ import SafariPiCore
     @Published private(set) var activeNativeTabGroup: String?
     @Published private(set) var activePhysicalTab: SafariPhysicalTabID?
     @Published private(set) var isViewingHistoricalOverride = false
+    @Published private(set) var workspaceFolderPath: String?
 
     let archive: ConversationArchive
     private let isEphemeral: () -> Bool
@@ -17,6 +18,7 @@ import SafariPiCore
     private var physicalTabScopes: [String: String] = [:]
     private var physicalGenerationsByProfile: [String: String] = [:]
     var onChange: ((String) -> Void)?
+    var onWorkspaceFolderChange: ((String, String?) -> Void)?
 
     init(
         archive: ConversationArchive = ConversationArchive(),
@@ -24,6 +26,14 @@ import SafariPiCore
     ) {
         self.archive = archive
         self.isEphemeral = isEphemeral
+        self.workspaceFolderPath = archive.workspaceFolder(for: "standalone", ephemeral: isEphemeral())
+    }
+
+    private func syncWorkspaceFolderState() {
+        let next = archive.workspaceFolder(for: scopeID, ephemeral: isEphemeral())
+        if workspaceFolderPath != next {
+            workspaceFolderPath = next
+        }
     }
 
     private func tabSignature(
@@ -125,7 +135,10 @@ import SafariPiCore
                 title = archive.record(for: manual.scopeID, ephemeral: ephemeral)?.title ?? "历史对话"
                 if manual.scopeID != scopeID {
                     scopeID = manual.scopeID
+                    syncWorkspaceFolderState()
                     onChange?(manual.scopeID)
+                } else {
+                    syncWorkspaceFolderState()
                 }
                 return
             }
@@ -138,7 +151,10 @@ import SafariPiCore
                 updateTitleForCurrentContext(registry: registry)
                 if explicit.scopeID != scopeID {
                     scopeID = explicit.scopeID
+                    syncWorkspaceFolderState()
                     onChange?(explicit.scopeID)
+                } else {
+                    syncWorkspaceFolderState()
                 }
                 return
             }
@@ -198,7 +214,10 @@ import SafariPiCore
 
         if next != scopeID {
             scopeID = next
+            syncWorkspaceFolderState()
             onChange?(next)
+        } else {
+            syncWorkspaceFolderState()
         }
     }
 
@@ -238,7 +257,10 @@ import SafariPiCore
 
         if targetScopeID != scopeID {
             scopeID = targetScopeID
+            syncWorkspaceFolderState()
             onChange?(targetScopeID)
+        } else {
+            syncWorkspaceFolderState()
         }
     }
 
@@ -298,6 +320,7 @@ import SafariPiCore
         }
         updateTitleForCurrentContext(registry: registry)
         scopeID = newID
+        syncWorkspaceFolderState()
         onChange?(newID)
         return newID
     }
@@ -339,7 +362,90 @@ import SafariPiCore
         }
         updateTitleForCurrentContext(registry: registry)
         scopeID = replacement
+        syncWorkspaceFolderState()
         return replacement
+    }
+
+    func bindWorkspaceFolder(_ url: URL, registry: SafariTabRegistry) throws {
+        let validRoot = try WorkspacePathPolicy.validateWorkspaceRoot(url.path).get()
+        let targetScope = scopeID
+        let ephemeral = isEphemeral()
+        try archive.setWorkspaceFolder(validRoot.path, for: targetScope, ephemeral: ephemeral)
+        if let tab = registry.activeTab, activeNativeTabGroup == nil {
+            if let key = WebConversationIdentity.identify(tab.url)?.pageKey {
+                archive.recordLinkedPageKey(key, for: targetScope, ephemeral: ephemeral)
+            }
+            model.bindPage(tab: tab, scopeID: targetScope)
+        }
+        workspaceFolderPath = validRoot.path
+        onWorkspaceFolderChange?(targetScope, validRoot.path)
+    }
+
+    func clearWorkspaceFolder() {
+        let targetScope = scopeID
+        try? archive.setWorkspaceFolder(nil, for: targetScope, ephemeral: isEphemeral())
+        workspaceFolderPath = nil
+        onWorkspaceFolderChange?(targetScope, nil)
+    }
+
+    func joinCurrentTab(to targetScopeID: String, registry: SafariTabRegistry) {
+        guard ConversationArchive.isValidScopeKey(targetScopeID) else { return }
+        let ephemeral = isEphemeral()
+        manualSelection = nil
+        isViewingHistoricalOverride = false
+        explicitTabScope = nil
+
+        if let tab = registry.activeTab, activeNativeTabGroup == nil {
+            model.bindPage(tab: tab, scopeID: targetScopeID)
+            if let key = WebConversationIdentity.identify(tab.url)?.pageKey {
+                archive.recordLinkedPageKey(key, for: targetScopeID, ephemeral: ephemeral)
+            }
+            let sig = tabSignature(for: tab, nativeTabGroup: nil, physicalTab: activePhysicalTab)
+            explicitTabScope = (targetScopeID, sig)
+        }
+        updateTitleForCurrentContext(registry: registry)
+        if targetScopeID != scopeID {
+            scopeID = targetScopeID
+            syncWorkspaceFolderState()
+            onChange?(targetScopeID)
+        } else {
+            syncWorkspaceFolderState()
+        }
+    }
+
+    func detachCurrentTabFromWorkspace(registry: SafariTabRegistry) {
+        guard activeNativeTabGroup == nil, let tab = registry.activeTab else { return }
+        let ephemeral = isEphemeral()
+        let priorScope = scopeID
+        if let key = WebConversationIdentity.identify(tab.url)?.pageKey {
+            archive.removeLinkedPageKey(key, for: priorScope, ephemeral: ephemeral)
+        }
+        model.unlinkPage(tab: tab)
+        let freshID = UUID().uuidString
+        manualSelection = nil
+        isViewingHistoricalOverride = false
+        let sig = tabSignature(for: tab, nativeTabGroup: nil, physicalTab: activePhysicalTab)
+        explicitTabScope = (freshID, sig)
+        model.bindPage(tab: tab, scopeID: freshID)
+        if let key = WebConversationIdentity.identify(tab.url)?.pageKey {
+            archive.setActiveScope(freshID, forBinding: "page:" + key, ephemeral: ephemeral)
+        }
+        updateTitleForCurrentContext(registry: registry)
+        scopeID = freshID
+        syncWorkspaceFolderState()
+        onChange?(freshID)
+    }
+
+    func recentWorkspaceScopes(limit: Int = 6) -> [ConversationRecord] {
+        archive.recentWorkspaceRecords(ephemeral: isEphemeral(), limit: limit)
+    }
+
+    func linkedTabCount(in registry: SafariTabRegistry) -> Int {
+        if activeNativeTabGroup != nil {
+            guard let active = registry.activeTab else { return 0 }
+            return registry.tabs.filter { $0.windowId == active.windowId }.count
+        }
+        return model.linkedMemberCount(of: scopeID, in: registry.tabs)
     }
 
     private func updateTitleForCurrentContext(registry: SafariTabRegistry) {
@@ -398,6 +504,16 @@ import SafariPiCore
             openedURL: openedURL,
             name: name
         )
+        let validScope = UUID(uuidString: sourceScope) != nil ? sourceScope : model.topics.last?.id
+        if let validScope {
+            let ephemeral = isEphemeral()
+            if let sourceURL = sourceTab?.url, let key = WebConversationIdentity.identify(sourceURL)?.pageKey {
+                archive.recordLinkedPageKey(key, for: validScope, ephemeral: ephemeral)
+            }
+            if let openedKey = WebConversationIdentity.identify(openedURL)?.pageKey {
+                archive.recordLinkedPageKey(openedKey, for: validScope, ephemeral: ephemeral)
+            }
+        }
         update(registry, nativeTabGroup: activeNativeTabGroup)
     }
 

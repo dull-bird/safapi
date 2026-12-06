@@ -9,8 +9,15 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { resolve, sep } from "node:path";
 import { existsSync, realpathSync } from "node:fs";
 const scopeKey = Symbol.for('safapi.scopes.v1');
-const scopes = (globalThis as any)[scopeKey] ||= {active:'standalone', states:new Map(), pending:null,epoch:0};
-function scopeAck(ctx:any,id:string){const file=ctx.sessionManager.getSessionFile();ctx.ui.notify(JSON.stringify({protocol:'safapi-scope/1',id,sessionFile:file??null,ephemeral:!file}),'info');}
+const scopes = (globalThis as any)[scopeKey] ||= {active:'standalone', states:new Map(), pending:null, epoch:0, workspaceCwd:null};
+function scopeAck(ctx:any,id:string){const file=ctx.sessionManager.getSessionFile();ctx.ui.notify(JSON.stringify({protocol:'safapi-scope/1',id,sessionFile:file??null,ephemeral:!file,workspaceCwd:scopes.workspaceCwd??null}),'info');}
+function decodeWorkspaceArg(raw: string | undefined): string | null {
+  if (!raw || raw === '-' || raw === 'none') return null;
+  if (raw.length > 8192) throw new Error('Invalid workspace path');
+  const candidate = Buffer.from(raw, 'base64').toString('utf8').trim();
+  if (!candidate || candidate.includes('\0') || !existsSync(candidate)) return null;
+  return realpathSync(candidate);
+}
 
 const tabId = Type.String({ minLength: 1, maxLength: 64 });
 const optionalTabId = Type.Optional(tabId);
@@ -20,9 +27,9 @@ const pageTarget = { tabId, documentId: Type.String({minLength: 1, maxLength: 64
 const offset = Type.Optional(Type.Integer({minimum: 0, maximum: 5_000_000}));
 const length = Type.Optional(Type.Integer({minimum: 200, maximum: 12000}));
 
-async function requestHost(ctx: ExtensionContext, operation: string, args: unknown, signal?: AbortSignal) {
+async function requestHost(ctx: ExtensionContext, operation: string, args: unknown, signal?: AbortSignal, timeoutMs = 25000) {
   if (ctx.mode !== "rpc") throw new Error("SafaPi requires its native RPC host");
-  const raw = await ctx.ui.input(JSON.stringify({protocol:"safari-pi/1", operation, args}), "", {timeout:25000, signal});
+  const raw = await ctx.ui.input(JSON.stringify({protocol:"safari-pi/1", operation, args}), "", {timeout:timeoutMs, signal});
   if (raw === undefined) throw new Error("SafaPi request cancelled or timed out");
   const parsed = JSON.parse(raw);
   if (parsed?.ok !== true) throw new Error(parsed?.error || `SafaPi ${operation} failed`);
@@ -59,13 +66,20 @@ export default function (pi: ExtensionAPI) {
     {name:'safari_navigate_tab', operation:'navigate_tab', description:'Navigate an existing Safari tab in the current workspace (goto public http/https URL, back, forward, or reload). Requires Browser Control permission mode; re-inspect page after navigation.', schema:Type.Object({tabId:optionalTabId, action:Type.Union([Type.Literal('goto'),Type.Literal('back'),Type.Literal('forward'),Type.Literal('reload')]), url:Type.Optional(Type.String({minLength:1,maxLength:4000})), waitMs:Type.Optional(Type.Integer({minimum:0,maximum:3000}))}, {additionalProperties:false}), read:false},
     {name:'safari_click_element', operation:'click_element', description:'Click a visible non-hazardous interactive control (tab, menu item, filter/search button, pagination, link) verified from safari_inspect_tab interactive[]. Requires Browser Control permission mode and documentId + elementId. Hard-blocks payments, purchases, deletions, password/OTP controls, and non-search form submits.', schema:Type.Object({...pageTarget, expectedText:Type.Optional(Type.String({maxLength:120})), waitMs:Type.Optional(Type.Integer({minimum:0,maximum:3000}))}, {additionalProperties:false}), read:false},
     {name:'safari_scroll_page', operation:'scroll_page', description:'Scroll the inspected Safari webpage or its main scrollable container (down, up, top, bottom, or scroll a specific elementId into view) to inspect further sections or tables. Requires documentId from safari_inspect_tab and Browser Control permission mode.', schema:Type.Object({tabId, documentId:Type.String({minLength:1,maxLength:64}), direction:Type.Optional(Type.Union([Type.Literal('down'),Type.Literal('up'),Type.Literal('top'),Type.Literal('bottom')])), amount:Type.Optional(Type.Number({minimum:0.2,maximum:3.0})), elementId:Type.Optional(Type.String({minLength:1,maxLength:64}))}, {additionalProperties:false}), read:false},
+    {name:'workspace_list', operation:'workspace_list', description:'List files and subdirectories inside the bound local workspace folder for the active conversation. Fails if no workspace folder is bound.', schema:Type.Object({path:Type.Optional(Type.String({maxLength:1000})), depth:Type.Optional(Type.Integer({minimum:1,maximum:4})), limit:Type.Optional(Type.Integer({minimum:1,maximum:200})), includeHidden:Type.Optional(Type.Boolean())}, {additionalProperties:false}), read:true},
+    {name:'workspace_read', operation:'workspace_read', description:'Read a UTF-8 file inside the bound local workspace folder (or staged attachment path for this chat) with optional line range.', schema:Type.Object({path:Type.String({minLength:1,maxLength:1000}), startLine:Type.Optional(Type.Integer({minimum:1,maximum:1000000})), endLine:Type.Optional(Type.Integer({minimum:1,maximum:1000000})), maxChars:Type.Optional(Type.Integer({minimum:200,maximum:40000}))}, {additionalProperties:false}), read:true},
+    {name:'workspace_search', operation:'workspace_search', description:'Search text or regex matches across non-binary files inside the bound local workspace folder.', schema:Type.Object({query:Type.String({minLength:1,maxLength:500}), path:Type.Optional(Type.String({maxLength:1000})), isRegex:Type.Optional(Type.Boolean()), caseSensitive:Type.Optional(Type.Boolean()), limit:Type.Optional(Type.Integer({minimum:1,maximum:50}))}, {additionalProperties:false}), read:true},
+    {name:'workspace_write', operation:'workspace_write', description:'Create, overwrite, or append a UTF-8 file strictly inside the bound local workspace folder. Requires Browser Control mode and a bound workspace.', schema:Type.Object({path:Type.String({minLength:1,maxLength:1000}), content:Type.String({maxLength:524288}), mode:Type.Optional(Type.Union([Type.Literal('overwrite'),Type.Literal('create_only'),Type.Literal('append')]))}, {additionalProperties:false}), read:false},
+    {name:'workspace_edit', operation:'workspace_edit', description:'Replace an exact text target in an existing file inside the bound local workspace folder.', schema:Type.Object({path:Type.String({minLength:1,maxLength:1000}), target:Type.String({minLength:1,maxLength:131072}), replacement:Type.String({maxLength:131072}), replaceAll:Type.Optional(Type.Boolean())}, {additionalProperties:false}), read:false},
+    {name:'workspace_delete', operation:'workspace_delete', description:'Move a file or subdirectory inside the bound local workspace folder to macOS Trash after explicit inline user confirmation.', schema:Type.Object({path:Type.String({minLength:1,maxLength:1000}), reason:Type.Optional(Type.String({maxLength:300}))}, {additionalProperties:false}), read:false, timeoutMs:180000},
+    {name:'workspace_run_command', operation:'workspace_run_command', description:'Execute a bounded shell command inside the bound local workspace directory after explicit inline user confirmation.', schema:Type.Object({command:Type.String({minLength:1,maxLength:4000}), relativeCwd:Type.Optional(Type.String({maxLength:1000})), timeoutSeconds:Type.Optional(Type.Integer({minimum:1,maximum:120})), reason:Type.Optional(Type.String({maxLength:300}))}, {additionalProperties:false}), read:false, timeoutMs:180000},
   ];
   for (const d of definitions) pi.registerTool({
     name:d.name, label:d.name.replaceAll('_',' '), description:d.description, parameters:d.schema,
     executionMode:'sequential',
     annotations:{readOnlyHint:d.read, destructiveHint:false, openWorldHint:false},
     async execute(_id, args, signal, _update, ctx) {
-      const data = await requestHost(ctx, d.operation, args, signal);
+      const data = await requestHost(ctx, d.operation, args, signal, (d as any).timeoutMs ?? 25000);
       return {content:[{type:'text', text:JSON.stringify(data)}], details:{}};
     }
   });
@@ -76,9 +90,9 @@ export default function (pi: ExtensionAPI) {
     annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:true},
     async execute(_id,args,signal) { const data=await publicWeb(['contents',publicURL(args.url)],signal); return {content:[{type:'text',text:JSON.stringify(data)}],details:{}}; }});
   pi.registerCommand('safapi-scope', {description:'Host-owned isolated conversation activation; no model request', handler:async (raw,ctx)=>{
-    const [id,encodedPath]=raw.trim().split(' ');
+    const [id,encodedPath,encodedWorkspace]=raw.trim().split(/\s+/);
     let restoredFile:string|undefined;
-    if(encodedPath){
+    if(encodedPath && encodedPath !== '-'){
       if(encodedPath.length>8192)throw new Error('Invalid session bookmark');
       const candidate=Buffer.from(encodedPath,'base64').toString('utf8');
       if(existsSync(candidate)){
@@ -92,9 +106,11 @@ export default function (pi: ExtensionAPI) {
         }
       }
     }
+    const nextWorkspaceCwd = decodeWorkspaceArg(encodedWorkspace);
     if(id!=='standalone' && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))throw new Error('Invalid conversation scope');
     if(scopes.active!==id||restoredFile){scopes.epoch++;for(const key of ['safapi.learning.v1','safapi.chapters.v1','safapi.analysis.v1','safapi.originalSearch.v1'])(globalThis as any)[Symbol.for(key)]?.job?.controller.abort();const txJobs=(globalThis as any)[Symbol.for('safapi.translate.v1')]?.jobs;if(txJobs)for(const job of txJobs.values())job.controller.abort();}
     await ctx.waitForIdle();
+    scopes.workspaceCwd = nextWorkspaceCwd;
     if(scopes.active===id&&!restoredFile){scopeAck(ctx,id);return;}
     if(!scopes.active){scopes.active=id;scopeAck(ctx,id);return;}
     const file=ctx.sessionManager.getSessionFile();
@@ -118,6 +134,12 @@ export default function (pi: ExtensionAPI) {
   pi.registerCommand('safari-pi-selftest', {description:'Model-free native bridge and active tool self-test', handler:async (_args,ctx) => {
     const data=await requestHost(ctx,'ping',{});
     ctx.ui.notify(JSON.stringify({protocol:'safari-pi-selftest/1',ok:true,tools:pi.getActiveTools(),capabilities:capabilities(),pong:data}),'info');
+  }});
+  pi.registerCommand('safapi-workspace', {description:'Host-owned workspace folder update for current scope; no model request', handler:async (raw,ctx) => {
+    await ctx.waitForIdle();
+    const nextWorkspaceCwd = decodeWorkspaceArg(raw.trim());
+    scopes.workspaceCwd = nextWorkspaceCwd;
+    ctx.ui.notify(JSON.stringify({protocol:'safapi-workspace/1', scope:scopes.active, workspaceCwd:nextWorkspaceCwd}),'info');
   }});
   pi.on('user_bash', () => ({result:{output:'SafaPi does not execute shell commands.',exitCode:1,cancelled:false,truncated:false}}));
 }

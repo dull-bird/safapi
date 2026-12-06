@@ -61,7 +61,10 @@ public enum AgentPermissionMode: String, CaseIterable, Identifiable, Codable, Se
         "web_read",
         "deep_analysis",
         "close_temp_tabs",
-        "translate_batch_context"
+        "translate_batch_context",
+        "workspace_list",
+        "workspace_read",
+        "workspace_search"
     ]
 
     private static let browserControlOperations: Set<String> = [
@@ -75,7 +78,12 @@ public enum AgentPermissionMode: String, CaseIterable, Identifiable, Codable, Se
         "fill_field",
         "scroll_page",
         "navigate_tab",
-        "click_element"
+        "click_element",
+        "workspace_write",
+        "workspace_edit",
+        "workspace_delete",
+        "workspace_run_command",
+        "workspace_confirm_acp_tool"
     ]
 
     private static let toolToBridgeOperation: [String: String] = [
@@ -99,7 +107,14 @@ public enum AgentPermissionMode: String, CaseIterable, Identifiable, Codable, Se
         "safari_fill_field": "fill_field",
         "safari_scroll_page": "scroll_page",
         "safari_navigate_tab": "navigate_tab",
-        "safari_click_element": "click_element"
+        "safari_click_element": "click_element",
+        "workspace_list": "workspace_list",
+        "workspace_read": "workspace_read",
+        "workspace_search": "workspace_search",
+        "workspace_write": "workspace_write",
+        "workspace_edit": "workspace_edit",
+        "workspace_delete": "workspace_delete",
+        "workspace_run_command": "workspace_run_command"
     ]
 
     private static func normalizedOperation(_ raw: String) -> String {

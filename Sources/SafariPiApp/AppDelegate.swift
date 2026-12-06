@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var piBackend: PiRpcClient!
     private var proactive: ProactiveLearningCoordinator!
     private var pageTranslator: PageTranslationController!
+    private let workspaceTools = WorkspaceToolService()
     private let performance = PerformanceMonitor()
     private var panelController: CompanionPanelController!
     private var hotkeyManager: GlobalHotkeyManager!
@@ -53,6 +54,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         piBackend.currentConversationContext = { [weak self] scope in
             guard let self else { return nil }
             return self.tabMonitor.workspace.contextHint(for: scope, registry: self.tabMonitor.registry)
+        }
+        piBackend.workspaceFolderForScope = { [weak self] scope in
+            guard let self else { return nil }
+            return conversations.workspaceFolder(for: scope, ephemeral: self.preferences.piEphemeralSession)
         }
         proactive = ProactiveLearningCoordinator(tabs: tabMonitor, backend: piBackend)
         pageTranslator = PageTranslationController(tabs: tabMonitor, backend: piBackend, bridge: safariBridge, preferences: preferences)
@@ -125,6 +130,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.tabMonitor.companion.setScope(scope)
             self.piBackend.requestConversation(scope)
         }
+        tabMonitor.workspace.onWorkspaceFolderChange = { [weak self] scope, folderPath in
+            self?.piBackend.notifyWorkspaceFolderChanged(scope: scope, folderPath: folderPath)
+        }
 
         tracker.onSafariTabHintChanged = { [weak self] in
             self?.tabMonitor.notifySafariHintChanged()
@@ -187,6 +195,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     ]
                 }
                 return await self.pageTranslator.handleAgentTool(args: args)
+            }
+            if operation.hasPrefix("workspace_") {
+                let scope = self.piBackend.conversationScope
+                let rootPath = self.tabMonitor.workspace.archive.workspaceFolder(for: scope, ephemeral: self.preferences.piEphemeralSession)
+                let lang = L10n.resolved()
+                return await self.workspaceTools.handle(
+                    operation: operation,
+                    args: args,
+                    scopeID: scope,
+                    workspaceRootPath: rootPath,
+                    permissionMode: self.tabMonitor.permissionMode,
+                    language: lang,
+                    requestConfirmation: { [weak self] title, message in
+                        guard let self else { return false }
+                        return await self.piBackend.requestHostConfirmation(title: title, message: message, scope: scope)
+                    }
+                )
             }
             return await self.tabMonitor.handleBridgeOperation(operation: operation, args: args)
         }

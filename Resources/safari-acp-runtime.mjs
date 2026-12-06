@@ -109,6 +109,63 @@ function requestHost(operation, args, timeoutMs = 25000) {
 mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
 const acpCwd = join(sessionDir, 'acp-cwd');
 mkdirSync(acpCwd, { recursive: true, mode: 0o700 });
+let activeWorkspaceCwd = null;
+const scopeCwds = new Map();
+
+function normalizeWorkspaceCwd(rawPath) {
+  if (!rawPath || typeof rawPath !== 'string' || rawPath.includes('\0')) return null;
+  try {
+    const resolved = realpathSync(rawPath);
+    const forbidden = new Set(['/', '/System', '/usr', '/bin', '/sbin', '/etc', '/private/etc', '/dev', '/private/var', '/Library/Keychains']);
+    if (forbidden.has(resolved)) return null;
+    for (const prefix of ['/System', '/usr', '/bin', '/sbin', '/private/etc', '/dev', '/Library/Keychains']) {
+      if (resolved === prefix || resolved.startsWith(prefix + '/')) return null;
+    }
+    return resolved;
+  } catch {
+    return null;
+  }
+}
+
+function decodeWorkspaceArg(rawArg) {
+  if (!rawArg || rawArg === '-' || rawArg === 'none') return null;
+  if (rawArg.length > 8192) throw new Error('Invalid workspace path encoding');
+  const decoded = Buffer.from(rawArg, 'base64').toString('utf8').trim();
+  const normalized = normalizeWorkspaceCwd(decoded);
+  if (!normalized) throw new Error('Workspace directory is invalid or inaccessible');
+  return normalized;
+}
+
+function effectiveUserCwd() {
+  return activeWorkspaceCwd && existsSync(activeWorkspaceCwd) ? activeWorkspaceCwd : acpCwd;
+}
+
+function isPathInsideWorkspace(candidatePath) {
+  if (!activeWorkspaceCwd || typeof candidatePath !== 'string' || !candidatePath.trim() || candidatePath.includes('\0')) return false;
+  const joined = candidatePath.startsWith('/') ? candidatePath : resolve(activeWorkspaceCwd, candidatePath);
+  try {
+    const resolved = realpathSync(joined);
+    return resolved === activeWorkspaceCwd || resolved.startsWith(activeWorkspaceCwd + sep);
+  } catch {
+    const normalized = resolve(joined);
+    if (normalized !== activeWorkspaceCwd && !normalized.startsWith(activeWorkspaceCwd + sep)) return false;
+    let cur = dirname(normalized);
+    while (cur && cur !== '/') {
+      if (existsSync(cur)) {
+        try {
+          const resCur = realpathSync(cur);
+          return resCur === activeWorkspaceCwd || resCur.startsWith(activeWorkspaceCwd + sep);
+        } catch {
+          return false;
+        }
+      }
+      const next = dirname(cur);
+      if (next === cur) break;
+      cur = next;
+    }
+    return false;
+  }
+}
 const mcpToken = randomBytes(32).toString('hex');
 const preferredSock = join(sessionDir, `mcp-${process.pid}-${randomBytes(4).toString('hex')}.sock`);
 const socketPath = Buffer.byteLength(preferredSock) <= 95
@@ -149,7 +206,8 @@ const mcpServer = createServer(conn => {
           conn.end(JSON.stringify({ ok: true, data }) + '\n');
           return;
         }
-        const data = await requestHost(def.operation, req.arguments || {});
+        const timeoutMs = (name === 'workspace_delete' || name === 'workspace_run_command') ? 180000 : 25000;
+        const data = await requestHost(def.operation, req.arguments || {}, timeoutMs);
         conn.end(JSON.stringify({ ok: true, data }) + '\n');
       } catch (err) {
         conn.end(JSON.stringify({ ok: false, error: String(err?.message || err) }) + '\n');
@@ -245,12 +303,73 @@ function toolCallRawCandidates(obj) {
 function isAllowedSafapiToolCall(toolCall) {
   if (!toolCall || typeof toolCall !== 'object') return false;
   const kind = String(toolCall.kind || '').toLowerCase();
-  if (kind === 'execute' || kind === 'delete') return false;
+  let matchedSafapi = false;
   for (const raw of toolCallRawCandidates(toolCall)) {
     const normalized = normalizeSafapiToolName(raw);
-    if (ALLOWED_SAFAPI_TOOL_NAMES.has(normalized)) return true;
+    if (ALLOWED_SAFAPI_TOOL_NAMES.has(normalized)) {
+      matchedSafapi = true;
+      break;
+    }
+  }
+  if (matchedSafapi) {
+    // Allow our own workspace_delete / workspace_run_command MCP calls past ACP's gate;
+    // Swift WorkspaceToolService enforces explicit inline user confirmation before execution.
+    if (kind === 'execute' || kind === 'delete') {
+      const normalized = toolCallRawCandidates(toolCall).map(normalizeSafapiToolName);
+      return normalized.includes('workspace_delete') || normalized.includes('workspace_run_command');
+    }
+    return true;
   }
   return false;
+}
+
+function isForeignMcpToolCall(toolCall) {
+  if (!toolCall || typeof toolCall !== 'object') return false;
+  for (const raw of toolCallRawCandidates(toolCall)) {
+    const cleaned = raw.trim().replace(/^(?:Run|Call)\s+/i, '');
+    if (/^mcp_+(?!safapi_+)/i.test(cleaned)) return true;
+  }
+  return false;
+}
+
+async function evaluateAcpPermission(toolCall) {
+  if (!toolCall || typeof toolCall !== 'object') return false;
+  if (isAllowedSafapiToolCall(toolCall)) return true;
+  if (isForeignMcpToolCall(toolCall)) return false;
+  if (!activeWorkspaceCwd) return false;
+
+  const kind = String(toolCall.kind || '').toLowerCase();
+  const locs = Array.isArray(toolCall.locations)
+    ? toolCall.locations.map(l => l?.path).filter(p => typeof p === 'string' && p.trim())
+    : [];
+  const allLocsInside = locs.length > 0 && locs.every(isPathInsideWorkspace);
+
+  if ((kind === 'read' || kind === 'search' || kind === 'fetch') && (locs.length === 0 || allLocsInside)) {
+    return true;
+  }
+  if (kind === 'edit' && allLocsInside) {
+    return true;
+  }
+
+  try {
+    const rawTitle = normalizeSpace(toolCall.title || toolCall.name || 'Workspace Action').slice(0, 140);
+    let rawPreview = '';
+    if (toolCall.rawInput && typeof toolCall.rawInput === 'object') {
+      rawPreview = JSON.stringify(toolCall.rawInput).slice(0, 320);
+    } else if (typeof toolCall.rawInput === 'string') {
+      rawPreview = toolCall.rawInput.slice(0, 320);
+    }
+    const res = await requestHost('workspace_confirm_acp_tool', {
+      title: rawTitle,
+      kind: kind || 'other',
+      name: extractMcpToolName(toolCall),
+      locations: locs.slice(0, 8),
+      rawInputPreview: rawPreview,
+    }, 180000);
+    return res?.allowed === true;
+  } catch {
+    return false;
+  }
 }
 
 function extractMcpToolName(update) {
@@ -562,6 +681,62 @@ function handleSessionUpdate(params) {
   }
 }
 
+async function handleAcpPermissionRequest(msg) {
+  const options = Array.isArray(msg.params?.options) ? msg.params.options : [];
+  const allowed = await evaluateAcpPermission(msg.params?.toolCall);
+  if (allowed) {
+    const allowOpt = options.find(o => o.kind === 'allow_once') || options.find(o => o.kind === 'allow_always') || options[0];
+    acpReply(msg.id, allowOpt ? { outcome: { outcome: 'selected', optionId: allowOpt.optionId } } : { outcome: { outcome: 'cancelled' } });
+  } else {
+    if (msg.params?.sessionId === activeSessionId && activeTurn) {
+      const deniedName = extractMcpToolName(msg.params?.toolCall);
+      activeTurn.deniedTools.push(deniedName);
+    }
+    const rejectOpt = options.find(o => o.kind === 'reject_once') || options.find(o => o.kind === 'reject_always');
+    acpReply(msg.id, rejectOpt ? { outcome: { outcome: 'selected', optionId: rejectOpt.optionId } } : { outcome: { outcome: 'cancelled' } });
+  }
+}
+
+async function handleAcpFsReadTextFile(msg) {
+  if (!activeWorkspaceCwd) {
+    acpProc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32001, message: 'No workspace folder bound' } }) + '\n');
+    return;
+  }
+  try {
+    const p = msg.params || {};
+    const startLine = typeof p.line === 'number' && p.line >= 1 ? Math.floor(p.line) : undefined;
+    const limitLines = typeof p.limit === 'number' && p.limit >= 1 ? Math.floor(p.limit) : undefined;
+    const endLine = startLine && limitLines ? startLine + limitLines - 1 : limitLines;
+    const data = await requestHost('workspace_read', {
+      path: String(p.path || ''),
+      ...(startLine ? { startLine } : {}),
+      ...(endLine ? { endLine } : {}),
+      maxChars: 40000,
+    });
+    acpReply(msg.id, { content: String(data?.content ?? '') });
+  } catch (err) {
+    acpProc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: String(err?.message || err) } }) + '\n');
+  }
+}
+
+async function handleAcpFsWriteTextFile(msg) {
+  if (!activeWorkspaceCwd) {
+    acpProc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32001, message: 'No workspace folder bound' } }) + '\n');
+    return;
+  }
+  try {
+    const p = msg.params || {};
+    await requestHost('workspace_write', {
+      path: String(p.path || ''),
+      content: String(p.content ?? ''),
+      mode: 'overwrite',
+    });
+    acpReply(msg.id, {});
+  } catch (err) {
+    acpProc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32002, message: String(err?.message || err) } }) + '\n');
+  }
+}
+
 let acpStdoutBuf = '';
 acpProc.stdout.on('data', chunk => {
   acpStdoutBuf += chunk.toString('utf8');
@@ -582,19 +757,15 @@ acpProc.stdout.on('data', chunk => {
       continue;
     }
     if (msg.method === 'session/request_permission' && msg.id !== undefined) {
-      const allowed = isAllowedSafapiToolCall(msg.params?.toolCall);
-      const options = Array.isArray(msg.params?.options) ? msg.params.options : [];
-      if (allowed) {
-        const allowOpt = options.find(o => o.kind === 'allow_once') || options.find(o => o.kind === 'allow_always') || options[0];
-        acpReply(msg.id, allowOpt ? { outcome: { outcome: 'selected', optionId: allowOpt.optionId } } : { outcome: { outcome: 'cancelled' } });
-      } else {
-        if (msg.params?.sessionId === activeSessionId && activeTurn) {
-          const deniedName = extractMcpToolName(msg.params?.toolCall);
-          activeTurn.deniedTools.push(deniedName);
-        }
-        const rejectOpt = options.find(o => o.kind === 'reject_once') || options.find(o => o.kind === 'reject_always');
-        acpReply(msg.id, rejectOpt ? { outcome: { outcome: 'selected', optionId: rejectOpt.optionId } } : { outcome: { outcome: 'cancelled' } });
-      }
+      void handleAcpPermissionRequest(msg);
+      continue;
+    }
+    if (msg.method === 'fs/read_text_file' && msg.id !== undefined) {
+      void handleAcpFsReadTextFile(msg);
+      continue;
+    }
+    if (msg.method === 'fs/write_text_file' && msg.id !== undefined) {
+      void handleAcpFsWriteTextFile(msg);
       continue;
     }
     if (msg.method === 'session/update') {
@@ -631,18 +802,20 @@ acpProc.on('exit', code => {
 try {
   const initRes = await acpCall('initialize', {
     protocolVersion: 1,
-    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-    clientInfo: { name: 'SafaPi', version: '0.7.5' },
+    clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: false },
+    clientInfo: { name: 'SafaPi', version: '0.9.0' },
   }, 25000);
   agentCapabilities = initRes?.agentCapabilities || {};
 
+  const initialCwd = effectiveUserCwd();
   const sessRes = await acpCall('session/new', {
-    cwd: acpCwd,
+    cwd: initialCwd,
     mcpServers: sessionMcpServers(),
     ...(sessionMeta() ? { _meta: sessionMeta() } : {}),
   }, 25000);
   activeSessionId = sessRes.sessionId;
   scopeSessions.set(activeScope, activeSessionId);
+  scopeCwds.set(activeScope, initialCwd);
   ingestSessionMetadata(sessRes);
   await applyModelAndThinking(activeSessionId, requestedModel, requestedThinking);
   process.stderr.write('SafaPi runtime: isolated ACP ready\n');
@@ -673,9 +846,9 @@ function readScopeBookmark(path) {
 }
 
 async function handleSafapiScope(rawArgs) {
-  const [id, encodedPath] = rawArgs.trim().split(/\s+/);
+  const [id, encodedPath, encodedWorkspace] = rawArgs.trim().split(/\s+/);
   let restoredFile;
-  if (encodedPath) {
+  if (encodedPath && encodedPath !== '-') {
     if (encodedPath.length > 8192) throw new Error('Invalid session bookmark');
     const candidate = Buffer.from(encodedPath, 'base64').toString('utf8');
     const root = realpathSync(sessionDir);
@@ -685,12 +858,15 @@ async function handleSafapiScope(rawArgs) {
     }
     restoredFile = resolvedPath;
   }
+  const nextWorkspaceCwd = decodeWorkspaceArg(encodedWorkspace);
   if (id !== 'standalone' && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id || '')) {
     throw new Error('Invalid conversation scope');
   }
-  if (activeScope === id && !restoredFile && activeSessionId) {
+  activeWorkspaceCwd = nextWorkspaceCwd;
+  const targetCwd = effectiveUserCwd();
+  if (activeScope === id && !restoredFile && activeSessionId && scopeCwds.get(id) === targetCwd) {
     if (!noSession && !activeSessionFile) activeSessionFile = writeScopeBookmark(id, activeSessionId);
-    sendNotify(JSON.stringify({ protocol: 'safapi-scope/1', id, sessionFile: noSession ? null : activeSessionFile, ephemeral: noSession }));
+    sendNotify(JSON.stringify({ protocol: 'safapi-scope/1', id, sessionFile: noSession ? null : activeSessionFile, ephemeral: noSession, workspaceCwd: activeWorkspaceCwd }));
     return;
   }
   introJob?.controller.abort();
@@ -700,20 +876,21 @@ async function handleSafapiScope(rawArgs) {
   closeAllPooledTranslationSessions();
 
   let targetSessionId = restoredFile ? readScopeBookmark(restoredFile) : scopeSessions.get(id);
+  const existingCwdMatches = scopeCwds.get(id) === targetCwd || (!scopeCwds.has(id) && targetCwd === acpCwd);
   let bound = false;
-  if (targetSessionId) {
+  if (targetSessionId && existingCwdMatches) {
     if (targetSessionId === activeSessionId) {
       bound = true;
     } else if (agentCapabilities?.sessionCapabilities?.resume || agentCapabilities?.session_capabilities?.resume) {
       try {
-        await acpCall('session/resume', { sessionId: targetSessionId, cwd: acpCwd, mcpServers: sessionMcpServers() }, 15000);
+        await acpCall('session/resume', { sessionId: targetSessionId, cwd: targetCwd, mcpServers: sessionMcpServers() }, 15000);
         bound = true;
       } catch {
         bound = false;
       }
     } else if (agentCapabilities?.loadSession || agentCapabilities?.load_session) {
       try {
-        await acpCall('session/load', { sessionId: targetSessionId, cwd: acpCwd, mcpServers: sessionMcpServers() }, 15000);
+        await acpCall('session/load', { sessionId: targetSessionId, cwd: targetCwd, mcpServers: sessionMcpServers() }, 15000);
         bound = true;
       } catch {
         bound = false;
@@ -722,7 +899,7 @@ async function handleSafapiScope(rawArgs) {
   }
   if (!bound) {
     const created = await acpCall('session/new', {
-      cwd: acpCwd,
+      cwd: targetCwd,
       mcpServers: sessionMcpServers(),
       ...(sessionMeta() ? { _meta: sessionMeta() } : {}),
     }, 20000);
@@ -732,8 +909,28 @@ async function handleSafapiScope(rawArgs) {
   activeScope = id;
   activeSessionId = targetSessionId;
   scopeSessions.set(id, targetSessionId);
+  scopeCwds.set(id, targetCwd);
   activeSessionFile = writeScopeBookmark(id, targetSessionId);
-  sendNotify(JSON.stringify({ protocol: 'safapi-scope/1', id, sessionFile: noSession ? null : activeSessionFile, ephemeral: noSession }));
+  sendNotify(JSON.stringify({ protocol: 'safapi-scope/1', id, sessionFile: noSession ? null : activeSessionFile, ephemeral: noSession, workspaceCwd: activeWorkspaceCwd }));
+}
+
+async function handleSafapiWorkspace(rawArg) {
+  const nextWorkspaceCwd = decodeWorkspaceArg(rawArg.trim());
+  activeWorkspaceCwd = nextWorkspaceCwd;
+  const targetCwd = effectiveUserCwd();
+  if (!isStreaming && scopeCwds.get(activeScope) !== targetCwd) {
+    const created = await acpCall('session/new', {
+      cwd: targetCwd,
+      mcpServers: sessionMcpServers(),
+      ...(sessionMeta() ? { _meta: sessionMeta() } : {}),
+    }, 20000);
+    activeSessionId = created.sessionId;
+    scopeSessions.set(activeScope, activeSessionId);
+    scopeCwds.set(activeScope, targetCwd);
+    activeSessionFile = writeScopeBookmark(activeScope, activeSessionId);
+    await applyModelAndThinking(activeSessionId, currentModel.id, currentThinking);
+  }
+  sendNotify(JSON.stringify({ protocol: 'safapi-workspace/1', scope: activeScope, sessionFile: noSession ? null : activeSessionFile, workspaceCwd: activeWorkspaceCwd }));
 }
 
 function parseIntroJSON(raw) {
@@ -1142,7 +1339,7 @@ async function runOriginalSearch(raw) {
   }
 }
 
-async function executeUserPrompt(message) {
+async function executeUserPrompt(message, images = [], audio = []) {
   introJob?.controller.abort();
   chaptersJob?.controller.abort();
   isStreaming = true;
@@ -1171,14 +1368,59 @@ async function executeUserPrompt(message) {
   writeRPC({ type: 'message_end', message: { role: 'user', content: message, timestamp: Date.now() } });
   writeRPC({ type: 'message_start', message: { role: 'assistant', content: [], model: currentModel.id, timestamp: Date.now() } });
 
+  const promptCaps = agentCapabilities?.promptCapabilities || agentCapabilities?.prompt_capabilities || {};
+  const supportsImage = promptCaps.image === true || (providerId === 'antigravity' && promptCaps.image !== false);
+  const supportsAudio = promptCaps.audio === true;
+  const validImages = Array.isArray(images) ? images.filter(img => img && typeof img.data === 'string' && typeof img.mimeType === 'string') : [];
+  const validAudio = Array.isArray(audio) ? audio.filter(a => a && typeof a.data === 'string' && typeof a.mimeType === 'string') : [];
+
+  let baseText = prefix + message;
+  const promptBlocks = [{ type: 'text', text: baseText }];
+  let appendedMediaCount = 0;
+
+  if (validImages.length > 0) {
+    if (supportsImage) {
+      for (const img of validImages) {
+        promptBlocks.push({ type: 'image', data: img.data, mimeType: img.mimeType });
+        appendedMediaCount++;
+      }
+    } else {
+      promptBlocks[0].text += uiLanguage === 'en'
+        ? '\n\n[Note: Inline image blocks are unsupported by the active backend; inspect the paths in <attached_files>.]'
+        : '\n\n[提示：当前后端不支持内联图片块，请直接查看 <attached_files> 中的文件路径。]';
+    }
+  }
+  if (validAudio.length > 0 && supportsAudio) {
+    for (const a of validAudio) {
+      promptBlocks.push({ type: 'audio', data: a.data, mimeType: a.mimeType });
+      appendedMediaCount++;
+    }
+  }
+
   let stopReason = 'stop';
   let errorMessage;
   let usageObj;
   try {
-    const res = await acpCall('session/prompt', {
-      sessionId: sid,
-      prompt: [{ type: 'text', text: prefix + message }],
-    }, 600000);
+    let res;
+    try {
+      res = await acpCall('session/prompt', {
+        sessionId: sid,
+        prompt: promptBlocks,
+      }, 600000);
+    } catch (firstErr) {
+      const errMsg = String(firstErr?.message || firstErr);
+      if (appendedMediaCount > 0 && /image|audio|media|mime|unsupported|content block/i.test(errMsg)) {
+        const fallbackNote = uiLanguage === 'en'
+          ? '\n\n[Note: Inline media prompt blocks were rejected by this backend; refer to the file metadata and paths in <attached_files>.]'
+          : '\n\n[提示：当前后端拒绝了内联多媒体内容块，请改用 <attached_files> 中的文件元信息与本地路径继续处理。]';
+        res = await acpCall('session/prompt', {
+          sessionId: sid,
+          prompt: [{ type: 'text', text: baseText + fallbackNote }],
+        }, 600000);
+      } else {
+        throw firstErr;
+      }
+    }
     if (res?.stopReason === 'cancelled') stopReason = 'aborted';
     if (res?.usage && typeof res.usage === 'object') {
       const u = res.usage;
@@ -1336,13 +1578,15 @@ async function handleRpcCommand(cmd) {
           sendResponse(id, 'new_session', true, { cancelled: true });
           break;
         }
+        const targetCwd = effectiveUserCwd();
         const created = await acpCall('session/new', {
-          cwd: acpCwd,
+          cwd: targetCwd,
           mcpServers: sessionMcpServers(),
           ...(sessionMeta() ? { _meta: sessionMeta() } : {}),
         }, 20000);
         activeSessionId = created.sessionId;
         scopeSessions.set(activeScope, activeSessionId);
+        scopeCwds.set(activeScope, targetCwd);
         activeSessionFile = writeScopeBookmark(activeScope, activeSessionId);
         await applyModelAndThinking(activeSessionId, currentModel.id, currentThinking);
         sendResponse(id, 'new_session', true, { cancelled: false });
@@ -1380,6 +1624,11 @@ async function handleRpcCommand(cmd) {
         }
         if (trimmed.startsWith('/safapi-scope ')) {
           await handleSafapiScope(trimmed.slice('/safapi-scope '.length));
+          sendResponse(id, 'prompt', true, { disposition: 'handled' });
+          break;
+        }
+        if (trimmed.startsWith('/safapi-workspace ')) {
+          await handleSafapiWorkspace(trimmed.slice('/safapi-workspace '.length));
           sendResponse(id, 'prompt', true, { disposition: 'handled' });
           break;
         }
@@ -1456,7 +1705,7 @@ async function handleRpcCommand(cmd) {
           break;
         }
         sendResponse(id, 'prompt', true, { disposition: 'started' });
-        void executeUserPrompt(message);
+        void executeUserPrompt(message, cmd.images, cmd.audio);
         break;
       }
       default: {

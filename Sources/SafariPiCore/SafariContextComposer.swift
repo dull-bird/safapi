@@ -44,6 +44,7 @@ public enum SafariContextAttachment: Identifiable, Equatable, Sendable {
     case workspaceTabs([SafariTabMetadata])
     case chatQuote(role: String, text: String)
     case webSelection(title: String, url: String, text: String)
+    case localFile(LocalFileAttachment)
 
     public static func normalizedWebSelection(text: String, title: String = "", url: String = "") -> SafariContextAttachment? {
         let normalized = SafariPageContentParser.normalizeText(text)
@@ -67,6 +68,8 @@ public enum SafariContextAttachment: Identifiable, Equatable, Sendable {
         case .webSelection(_, let url, let text):
             let digest = SHA256.hash(data: Data((url + "\n" + text).utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
             return "sel:\(digest)"
+        case .localFile(let file):
+            return "file:\(file.id)"
         }
     }
 
@@ -131,6 +134,29 @@ public enum SafariContextAttachment: Identifiable, Equatable, Sendable {
                 label: "选区：\(Self.shortLabel(text, language: .zh))",
                 detail: "\(source)，\(text.count) 字符",
                 kind: .pageBody
+            )
+        case .localFile(let file):
+            let summaryKind: ChatAttachmentSummary.Kind
+            let prefix: String
+            switch file.kind {
+            case .image:
+                summaryKind = .image
+                prefix = language == .en ? "Image: " : "图片："
+            case .video:
+                summaryKind = .video
+                prefix = language == .en ? "Video: " : "视频："
+            case .audio:
+                summaryKind = .audio
+                prefix = language == .en ? "Audio: " : "音频："
+            case .pdf, .document, .file:
+                summaryKind = .file
+                prefix = language == .en ? "File: " : "文件："
+            }
+            return ChatAttachmentSummary(
+                id: id,
+                label: prefix + Self.shortLabel(file.fileName, language: language),
+                detail: file.summaryDetail(for: language),
+                kind: summaryKind
             )
         }
     }
@@ -236,11 +262,12 @@ public enum SafariContextComposer {
         }
 
         if !attachments.isEmpty {
-            var sections: [String] = []
+            var safariSections: [String] = []
+            var fileSections: [String] = []
             for attachment in attachments {
                 switch attachment {
                 case .tabMetadata(let tab):
-                    sections.append("""
+                    safariSections.append("""
                     <tab_metadata>
                     id: \(tab.id)
                     title: \(tab.title)
@@ -261,24 +288,57 @@ public enum SafariContextComposer {
                             "<page_excerpt truncated=\"\(page.truncated ? "true" : "false")\" original_chars=\"\(page.originalCharCount)\">\n\(page.excerptText)\n</page_excerpt>"
                         )
                     }
-                    sections.append("<page_content>\n\(parts.joined(separator: "\n"))\n</page_content>")
+                    safariSections.append("<page_content>\n\(parts.joined(separator: "\n"))\n</page_content>")
                 case .workspaceTabs(let tabs):
                     let lines = tabs.enumerated().map { idx, tab -> String in
                         let marker = tab.isActive ? " [active]" : ""
                         return "\(idx + 1). [\(tab.id)]\(marker) \(tab.title) — \(tab.url)"
                     }
-                    sections.append("<open_tabs count=\"\(tabs.count)\">\n\(lines.joined(separator: "\n"))\n</open_tabs>")
+                    safariSections.append("<open_tabs count=\"\(tabs.count)\">\n\(lines.joined(separator: "\n"))\n</open_tabs>")
                 case .chatQuote(let role, let text):
-                    sections.append("<chat_quote role=\"\(role)\">\n\(text)\n</chat_quote>")
+                    safariSections.append("<chat_quote role=\"\(role)\">\n\(text)\n</chat_quote>")
                 case .webSelection(let title, let url, let text):
                     var meta: [String] = []
                     if !title.isEmpty { meta.append("title: \(title)") }
                     if !url.isEmpty { meta.append("url: \(url)") }
                     meta.append("<text>\n\(text)\n</text>")
-                    sections.append("<web_selection>\n\(meta.joined(separator: "\n"))\n</web_selection>")
+                    safariSections.append("<web_selection>\n\(meta.joined(separator: "\n"))\n</web_selection>")
+                case .localFile(let file):
+                    var lines: [String] = [
+                        "name: \(xmlEscaped(file.fileName))",
+                        "kind: \(file.kind.rawValue)",
+                        "mime: \(xmlEscaped(file.mimeType))",
+                        "size_bytes: \(file.byteSize)",
+                        "path: \(xmlEscaped(file.stagedPath))",
+                        "in_workspace: \(file.isInWorkspace ? "true" : "false")"
+                    ]
+                    if let w = file.imageWidth, let h = file.imageHeight, w > 0, h > 0 {
+                        lines.append("dimensions: \(w)x\(h)")
+                    }
+                    if let dur = file.formattedDuration() {
+                        lines.append("duration: \(dur)")
+                    }
+                    if let pages = file.pageCount {
+                        lines.append("pages: \(pages)")
+                    }
+                    if let lineCount = file.lineCount {
+                        lines.append("lines: \(lineCount)")
+                    }
+                    if file.kind == .video && !file.previewImagePaths.isEmpty {
+                        lines.append("keyframes_attached: \(file.previewImagePaths.count)")
+                    }
+                    if let preview = file.extractedTextPreview, !preview.isEmpty {
+                        lines.append("<text_preview truncated=\"\(file.textTruncated ? "true" : "false")\">\n\(xmlEscaped(preview))\n</text_preview>")
+                    }
+                    fileSections.append("<attached_file>\n\(lines.joined(separator: "\n"))\n</attached_file>")
                 }
             }
-            headerParts.append("<safari_context>\n\(sections.joined(separator: "\n\n"))\n</safari_context>")
+            if !safariSections.isEmpty {
+                headerParts.append("<safari_context>\n\(safariSections.joined(separator: "\n\n"))\n</safari_context>")
+            }
+            if !fileSections.isEmpty {
+                headerParts.append("<attached_files>\n\(fileSections.joined(separator: "\n\n"))\n</attached_files>")
+            }
         }
 
         guard !headerParts.isEmpty else {
@@ -291,5 +351,12 @@ public enum SafariContextComposer {
             return prefix
         }
         return "\(prefix)\n\n\(userInput)"
+    }
+
+    private static func xmlEscaped(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
     }
 }

@@ -534,6 +534,9 @@ final class PiRpcClient: ObservableObject {
     }
 
     var onBridgeRequest: (@MainActor (_ operation: String, _ args: [String: Any]) async -> [String: Any])?
+    var workspaceFolderForScope: ((String) -> String?)?
+    private var hostConfirmContinuations: [String: CheckedContinuation<Bool, Never>] = [:]
+    private var pendingWorkspaceSyncScope: String?
 
     var disableChildLaunch = false
     var fixtureCommandHandler: (@MainActor (Data) async throws -> PiRpcResponse)?
@@ -1110,6 +1113,7 @@ final class PiRpcClient: ObservableObject {
         for (_, continuation) in pending {
             continuation.resume(throwing: PiClientError.processNotRunning)
         }
+        cancelPendingHostConfirmations()
 
         transport?.stop()
         transport = nil
@@ -1264,8 +1268,11 @@ final class PiRpcClient: ObservableObject {
                         throw PiClientError.commandFailed("历史会话文件已丢失，未切换到空会话")
                     }
                     let bookmark = existingFile.map { " " + Data($0.utf8).base64EncodedString() } ?? ""
+                    let wsPath = self.workspaceFolderForScope?(target)
+                    let wsToken = wsPath.map { " " + Data($0.utf8).base64EncodedString() } ?? ""
+                    let scopeArgs = target + (wsToken.isEmpty ? bookmark : (bookmark.isEmpty ? " -" : bookmark) + wsToken)
                     replacementDispatched = true
-                    let response = try await self.sendCommand(id: id, payload: PiRpcEncoder.prompt(id: id, message: "/safapi-scope " + target + bookmark))
+                    let response = try await self.sendCommand(id: id, payload: PiRpcEncoder.prompt(id: id, message: "/safapi-scope " + scopeArgs))
                     try Task.checkCancellation()
                     guard response.success, self.scopeAcknowledgement == target, self.scopeAcknowledgementEphemeral == ephemeral else { throw PiClientError.commandFailed("会话切换未获得运行时确认，已停止发送") }
                     if previousBound && !previousWasDeleted && !self.deletedScopes.contains(previousScope) {
@@ -1282,6 +1289,7 @@ final class PiRpcClient: ObservableObject {
                 self.conversationPreview = nil
                 self.isSwitchingConversation = false; self.conversationError = nil
                 self.onConversationActivated?()
+                self.flushPendingWorkspaceSyncIfIdle()
             } catch {
                 if !Task.isCancelled {
                     if replacementDispatched {
@@ -1868,7 +1876,7 @@ final class PiRpcClient: ObservableObject {
         let trimmedText = userText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedText.isEmpty || !attachments.isEmpty else { return false }
         if let command = trimmedText.split(whereSeparator: { $0.isWhitespace }).first,
-           ["/safapi-scope", "/safapi-decision", "/safapi-intro", "/safapi-video-chapters", "/safapi-translate", "/safapi-original-search", "/safapi-analysis", "/safari-pi-selftest"].contains(String(command)) {
+           ["/safapi-scope", "/safapi-workspace", "/safapi-decision", "/safapi-intro", "/safapi-video-chapters", "/safapi-translate", "/safapi-original-search", "/safapi-analysis", "/safari-pi-selftest"].contains(String(command)) {
             transcript.appendNotice("这项内部操作请通过对应设置或会话控件使用。", severity: .warning); return false
         }
         if expectedScope != nil && isSwitchingConversation { return false }
@@ -1886,13 +1894,17 @@ final class PiRpcClient: ObservableObject {
               expectedScope == nil || expectedScope == conversationScope,
               expectedOrigin == nil || expectedOrigin == captureConversationOrigin() else { return false }
         let lang = self.preferences.resolvedLanguage
-        let modelInputMessage = trimmedText.isEmpty ? L10n.t("请结合附带的 Safari 上下文进行梳理或解答。", "Please explain or answer using the attached Safari context.", lang) : trimmedText
+        let modelInputMessage = trimmedText.isEmpty ? L10n.t("请结合附带的 Safari 上下文、文件或图片进行梳理或解答。", "Please analyze or answer using the attached Safari context, files, or images.", lang) : trimmedText
         let customBubble = displayText?.trimmingCharacters(in: .whitespacesAndNewlines)
         let bubbleMessage = (customBubble?.isEmpty == false) ? customBubble! : modelInputMessage
         let composedMessage = SafariContextComposer.composePrompt(
             userInput: modelInputMessage,
             attachments: attachments,
             awarenessHeader: awarenessHeader
+        )
+        let media = AttachmentStagingService.buildPromptMedia(
+            from: attachments,
+            includeAudio: activeBackend.preset.protocolType == .acp
         )
         let summaries = (displayedAttachments ?? attachments).map { $0.summary(for: lang) }
 
@@ -1931,6 +1943,8 @@ final class PiRpcClient: ObservableObject {
             let cmd = try PiRpcEncoder.prompt(
                 id: reqId,
                 message: composedMessage,
+                images: media.images,
+                audio: media.audio,
                 streamingBehavior: effectiveBehavior
             )
             let response = try await sendCommand(id: reqId, payload: cmd)
@@ -1976,6 +1990,7 @@ final class PiRpcClient: ObservableObject {
         guard transport != nil || (disableChildLaunch && fixtureCommandHandler != nil) else { return false }
         let nonce = UUID(); nativeStopNonce = nonce; nativeStopTarget = target
         isStoppingNativeConversation = true
+        cancelPendingHostConfirmations()
         let dispatches = pendingPromptDispatches
         var acknowledged = false
         defer {
@@ -2142,7 +2157,15 @@ final class PiRpcClient: ObservableObject {
     }
 
     func respondToExtensionDialog(value: String? = nil, confirmed: Bool? = nil, cancelled: Bool = false) {
-        guard let req = pendingExtensionDialog, let transport else {
+        guard let req = pendingExtensionDialog else { return }
+        if req.id.hasPrefix("host-confirm-") {
+            pendingExtensionDialog = nil
+            if let continuation = hostConfirmContinuations.removeValue(forKey: req.id) {
+                continuation.resume(returning: !cancelled && confirmed == true)
+            }
+            return
+        }
+        guard let transport else {
             pendingExtensionDialog = nil
             return
         }
@@ -2161,6 +2184,68 @@ final class PiRpcClient: ObservableObject {
         } catch {
             transcript.appendNotice("回复扩展交互失败：\(error.localizedDescription)", severity: .warning)
         }
+    }
+
+    func requestHostConfirmation(title: String, message: String, scope: String) async -> Bool {
+        guard conversationScope == scope,
+              displayedConversationScope == scope,
+              !isStoppingNativeConversation else {
+            return false
+        }
+        let reqID = "host-confirm-\(UUID().uuidString)"
+        let req = PiExtensionUIRequest(
+            id: reqID,
+            method: "confirm",
+            title: title,
+            message: message,
+            options: [],
+            placeholder: nil,
+            prefill: nil,
+            timeoutMs: 180_000
+        )
+        return await withCheckedContinuation { continuation in
+            hostConfirmContinuations[reqID] = continuation
+            pendingExtensionDialog = req
+        }
+    }
+
+    func cancelPendingHostConfirmations() {
+        let pending = hostConfirmContinuations
+        hostConfirmContinuations.removeAll()
+        for (reqID, continuation) in pending {
+            if pendingExtensionDialog?.id == reqID {
+                pendingExtensionDialog = nil
+            }
+            continuation.resume(returning: false)
+        }
+    }
+
+    func notifyWorkspaceFolderChanged(scope: String, folderPath: String?) {
+        guard scope == conversationScope else { return }
+        if !nativeScopeBound || hasNativeConversationWork || isSwitchingConversation {
+            pendingWorkspaceSyncScope = scope
+            return
+        }
+        pendingWorkspaceSyncScope = nil
+        let encoded = folderPath.map { Data($0.utf8).base64EncodedString() } ?? "none"
+        let reqId = nextRequestID()
+        let processNonce = startTaskNonce
+        Task { @MainActor [weak self] in
+            guard let self, self.startTaskNonce == processNonce else { return }
+            if let cmd = try? PiRpcEncoder.prompt(id: reqId, message: "/safapi-workspace " + encoded) {
+                _ = try? await self.sendCommand(id: reqId, payload: cmd)
+            }
+        }
+    }
+
+    private func flushPendingWorkspaceSyncIfIdle() {
+        guard let target = pendingWorkspaceSyncScope,
+              target == conversationScope,
+              nativeScopeBound,
+              !hasNativeConversationWork,
+              !isSwitchingConversation else { return }
+        pendingWorkspaceSyncScope = nil
+        notifyWorkspaceFolderChanged(scope: target, folderPath: workspaceFolderForScope?(target))
     }
 
     // MARK: - Internal RPC Plumbing
@@ -2307,9 +2392,11 @@ final class PiRpcClient: ObservableObject {
         case .agentSettled:
             nativeTerminalSequence &+= 1
             nativeRunAwaitingTerminal = false
+            cancelPendingHostConfirmations()
             transcript.apply(record, language: lang)
             persistCurrentConversation()
             verifyNativeIdleAndReconcile()
+            flushPendingWorkspaceSyncIfIdle()
             Task { @MainActor [weak self] in
                 await self?.refreshSessionStats()
                 self?.onProactiveReadinessChanged?()
@@ -2406,6 +2493,12 @@ final class PiRpcClient: ObservableObject {
                 scopeAcknowledgementEphemeral = obj["ephemeral"] as? Bool
                 return
             }
+            if let data = msg.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any], obj["protocol"] as? String == "safapi-workspace/1" {
+                if let file = obj["sessionFile"] as? String, !file.isEmpty {
+                    boundSessionFile = file
+                }
+                return
+            }
             if let data = msg.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any], obj["protocol"] as? String == "safapi-capabilities/1" {
                 do { runtimeCapabilities = try RuntimeCapabilities.decode(data); capabilityError = nil }
                 catch { capabilityError = "运行时能力目录格式无效" }
@@ -2457,6 +2550,7 @@ final class PiRpcClient: ObservableObject {
         for (_, continuation) in pending {
             continuation.resume(throwing: PiClientError.processNotRunning)
         }
+        cancelPendingHostConfirmations()
 
         transport = nil
         childPID = nil

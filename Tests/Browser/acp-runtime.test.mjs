@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -395,7 +395,9 @@ test('safari-acp-runtime bridges ACP models, MCP tool calls, permission gating, 
     await sendCmd('r4', { type: 'prompt', message: '/safapi-capabilities' });
     const capNotify = await waitFor(r => r.type === 'extension_ui_request' && r.method === 'notify' && r.message?.includes('safapi-capabilities/1'));
     const capPayload = JSON.parse(capNotify.message);
-    assert.equal(capPayload.tools.length, 23);
+    assert.equal(capPayload.tools.length, 30);
+    assert.ok(capPayload.tools.some(t => t.name === 'workspace_list'));
+    assert.ok(capPayload.tools.some(t => t.name === 'workspace_run_command'));
     assert.ok(capPayload.tools.some(t => t.name === 'safari_navigate_tab'));
     assert.ok(capPayload.tools.some(t => t.name === 'safari_click_element'));
     assert.ok(capPayload.tools.some(t => t.name === 'safari_scroll_page'));
@@ -596,6 +598,277 @@ test('safari-acp-runtime /safapi-translate applies off thinking, honors preferre
     assert.equal(res4.model, 'Gemini 4 Neon');
     assert.match(res4.translations[0].text, /^译:gemini-4-neon:off:new=4:sid=sess-4$/);
 
+    proc.stdin.end();
+    await new Promise(res => proc.once('exit', res));
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('safari-acp-runtime honors workspace cwd, fs/permission gating, and multimodal prompt blocks', async () => {
+  const work = mkdtempSync(join(tmpdir(), 'safapi-acp-ws-test-'));
+  const wsDir = join(work, 'ws');
+  mkdirSync(wsDir, { recursive: true });
+  try {
+    const mockPath = join(work, 'mock-ws-acp.mjs');
+    writeFileSync(mockPath, `
+let seq = 0;
+let stdinBuf = '';
+let reqSeq = 1;
+const waiters = new Map();
+function send(obj) { process.stdout.write(JSON.stringify(obj) + '\\n'); }
+function callClient(method, params) {
+  const id = 'cli-' + (reqSeq++);
+  return new Promise((res, rej) => {
+    waiters.set(id, { res, rej });
+    send({ jsonrpc: '2.0', id, method, params });
+  });
+}
+process.stdin.on('data', c => {
+  stdinBuf += c.toString('utf8');
+  const lines = stdinBuf.split('\\n');
+  stdinBuf = lines.pop() ?? '';
+  for (const raw of lines) {
+    if (!raw.trim()) continue;
+    const msg = JSON.parse(raw);
+    if (msg.id && waiters.has(msg.id)) {
+      const w = waiters.get(msg.id); waiters.delete(msg.id);
+      if (msg.error) w.rej(msg.error); else w.res(msg.result);
+      continue;
+    }
+    void handle(msg);
+  }
+});
+const sessionCwds = [];
+async function handle(msg) {
+  const { id, method, params } = msg;
+  if (method === 'initialize') {
+    send({
+      jsonrpc: '2.0',
+      id,
+      result: {
+        protocolVersion: 1,
+        agentCapabilities: { loadSession: true, promptCapabilities: { image: true } },
+      },
+    });
+    return;
+  }
+  if (method === 'session/new') {
+    const sid = 'ws-sess-' + (++seq);
+    sessionCwds.push({ sid, cwd: params.cwd });
+    send({ jsonrpc: '2.0', id, result: { sessionId: sid, configOptions: [] } });
+    return;
+  }
+  if (method === 'session/prompt') {
+    const sid = params.sessionId;
+    const blocks = params.prompt || [];
+    const text = blocks.find(b => b.type === 'text')?.text || '';
+    if (text.includes('Check unbound fs')) {
+      let unboundDenied = false;
+      try { await callClient('fs/read_text_file', { path: 'a.txt' }); } catch (e) { unboundDenied = e?.code === -32001; }
+      const execPerm = await callClient('session/request_permission', {
+        sessionId: sid,
+        toolCall: { toolCallId: 'e1', kind: 'execute', title: 'bash' },
+        options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'deny', kind: 'reject_once' }],
+      });
+      send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: sid, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'unboundDenied=' + unboundDenied + ',execOpt=' + execPerm?.outcome?.optionId } } } });
+      send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } });
+      return;
+    }
+    const readRes = await callClient('fs/read_text_file', { path: 'notes.txt', line: 1, limit: 10 });
+    await callClient('fs/write_text_file', { path: 'out.txt', content: 'ok' });
+    const inReadPerm = await callClient('session/request_permission', {
+      sessionId: sid,
+      toolCall: { toolCallId: 'r1', kind: 'read', title: 'Read file', locations: [{ path: sessionCwds[sessionCwds.length - 1].cwd + '/notes.txt' }] },
+      options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'deny', kind: 'reject_once' }],
+    });
+    const execPerm = await callClient('session/request_permission', {
+      sessionId: sid,
+      toolCall: { toolCallId: 'x1', kind: 'execute', title: 'Run swift test' },
+      options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'deny', kind: 'reject_once' }],
+    });
+    const imgCount = blocks.filter(b => b.type === 'image').length;
+    const curCwd = sessionCwds.find(x => x.sid === sid)?.cwd || '';
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: sid,
+        update: {
+          sessionUpdate: 'agent_message_chunk',
+          content: {
+            type: 'text',
+            text: 'cwd=' + curCwd + ',read=' + readRes.content + ',inReadPerm=' + inReadPerm?.outcome?.optionId + ',execPerm=' + execPerm?.outcome?.optionId + ',imgs=' + imgCount,
+          },
+        },
+      },
+    });
+    send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } });
+  }
+}
+`);
+
+    const proc = spawn(process.execPath, [
+      RUNTIME,
+      '--acp-command', process.execPath,
+      '--acp-args-json', JSON.stringify([mockPath]),
+      '--provider-id', 'claude',
+      '--system-prompt', 'Sys',
+      '--session-dir', work,
+      '--mcp-server', MCP_SERVER,
+    ], { stdio: ['pipe', 'pipe', 'pipe'] });
+
+    const records = [];
+    const waiters = [];
+    let buf = '';
+    let lastWriteArgs = null;
+    proc.stdout.on('data', chunk => {
+      buf += chunk.toString('utf8');
+      const lines = buf.split('\n');
+      buf = lines.pop() ?? '';
+      for (const raw of lines) {
+        if (!raw.trim()) continue;
+        const rec = JSON.parse(raw);
+        records.push(rec);
+        if (rec.type === 'extension_ui_request' && rec.method === 'input') {
+          const payload = JSON.parse(rec.title);
+          let responseData = {};
+          if (payload.operation === 'workspace_read') responseData = { content: 'file-body', path: 'notes.txt' };
+          else if (payload.operation === 'workspace_write') { lastWriteArgs = payload.args; responseData = { path: payload.args.path }; }
+          else if (payload.operation === 'workspace_confirm_acp_tool') responseData = { allowed: true };
+          proc.stdin.write(JSON.stringify({
+            type: 'extension_ui_response',
+            id: rec.id,
+            value: JSON.stringify({ ok: true, data: responseData }),
+          }) + '\n');
+        }
+        for (let i = waiters.length - 1; i >= 0; i--) {
+          if (waiters[i].pred(rec)) waiters.splice(i, 1)[0].res(rec);
+        }
+      }
+    });
+
+    const waitFor = (pred, timeoutMs = 8000) => {
+      const existing = records.find(pred);
+      if (existing) return Promise.resolve(existing);
+      return new Promise((res, rej) => {
+        const t = setTimeout(() => rej(new Error('Timed out waiting for RPC')), timeoutMs);
+        waiters.push({ pred, res: r => { clearTimeout(t); res(r); } });
+      });
+    };
+    const sendCmd = async (id, obj) => {
+      proc.stdin.write(JSON.stringify({ id, ...obj }) + '\n');
+      return await waitFor(r => r.type === 'response' && r.id === id);
+    };
+
+    // Unbound check: fs/read_text_file & native execute must fail closed
+    await sendCmd('w1', { type: 'prompt', message: 'Check unbound fs' });
+    await waitFor(r => r.type === 'agent_settled');
+    const unboundMsg = records.filter(r => r.type === 'message_end' && r.message?.role === 'assistant').pop();
+    const unboundTxt = unboundMsg.message.content.find(b => b.type === 'text')?.text || '';
+    assert.ok(unboundTxt.includes('unboundDenied=true'));
+    assert.ok(unboundTxt.includes('execOpt=deny'));
+
+    // Bind workspace folder via /safapi-workspace
+    const encodedWs = Buffer.from(wsDir).toString('base64');
+    await sendCmd('w2', { type: 'prompt', message: `/safapi-workspace ${encodedWs}` });
+    const wsNotify = await waitFor(r => r.type === 'extension_ui_request' && r.method === 'notify' && r.message?.includes('safapi-workspace/1'));
+    assert.equal(JSON.parse(wsNotify.message).workspaceCwd, realpathSync(wsDir));
+
+    // Bound prompt with inline image
+    const prevSettled = records.filter(r => r.type === 'agent_settled').length;
+    await sendCmd('w3', {
+      type: 'prompt',
+      message: 'Check bound workspace',
+      images: [{ type: 'image', data: 'QUJD', mimeType: 'image/png' }],
+    });
+    await waitFor(() => records.filter(r => r.type === 'agent_settled').length > prevSettled);
+    const boundMsg = records.filter(r => r.type === 'message_end' && r.message?.role === 'assistant').pop();
+    const boundTxt = boundMsg.message.content.find(b => b.type === 'text')?.text || '';
+    assert.ok(boundTxt.includes('cwd=' + realpathSync(wsDir)));
+    assert.ok(boundTxt.includes('read=file-body'));
+    assert.ok(boundTxt.includes('inReadPerm=allow'));
+    assert.ok(boundTxt.includes('execPerm=allow'));
+    assert.ok(boundTxt.includes('imgs=1'));
+    assert.equal(lastWriteArgs?.path, 'out.txt');
+    assert.equal(lastWriteArgs?.content, 'ok');
+
+    proc.stdin.end();
+    await new Promise(res => proc.once('exit', res));
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('safari-acp-runtime omits image blocks and falls back to path note when promptCapabilities.image is false', async () => {
+  const work = mkdtempSync(join(tmpdir(), 'safapi-acp-noimg-test-'));
+  try {
+    const mockPath = join(work, 'mock-noimg-acp.mjs');
+    writeFileSync(mockPath, `
+let stdinBuf = '';
+function send(obj) { process.stdout.write(JSON.stringify(obj) + '\\n'); }
+process.stdin.on('data', c => {
+  stdinBuf += c.toString('utf8');
+  const lines = stdinBuf.split('\\n');
+  stdinBuf = lines.pop() ?? '';
+  for (const raw of lines) {
+    if (!raw.trim()) continue;
+    const msg = JSON.parse(raw);
+    const { id, method, params } = msg;
+    if (method === 'initialize') {
+      send({ jsonrpc: '2.0', id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: false } } } });
+    } else if (method === 'session/new') {
+      send({ jsonrpc: '2.0', id, result: { sessionId: 'noimg-1', configOptions: [] } });
+    } else if (method === 'session/prompt') {
+      const blocks = params.prompt || [];
+      const imgCount = blocks.filter(b => b.type === 'image').length;
+      const text = blocks.find(b => b.type === 'text')?.text || '';
+      const hasNote = text.includes('<attached_files>');
+      send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'noimg-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'imgs=' + imgCount + ',fallbackNote=' + hasNote } } } });
+      send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } });
+    }
+  }
+});
+`);
+    const proc = spawn(process.execPath, [
+      RUNTIME,
+      '--acp-command', process.execPath,
+      '--acp-args-json', JSON.stringify([mockPath]),
+      '--provider-id', 'kimi',
+      '--system-prompt', 'Sys',
+      '--session-dir', work,
+      '--mcp-server', MCP_SERVER,
+    ], { stdio: ['pipe', 'pipe', 'pipe'] });
+
+    const records = [];
+    const waiters = [];
+    let buf = '';
+    proc.stdout.on('data', chunk => {
+      buf += chunk.toString('utf8');
+      const lines = buf.split('\n');
+      buf = lines.pop() ?? '';
+      for (const raw of lines) {
+        if (!raw.trim()) continue;
+        const rec = JSON.parse(raw);
+        records.push(rec);
+        for (let i = waiters.length - 1; i >= 0; i--) {
+          if (waiters[i].pred(rec)) waiters.splice(i, 1)[0].res(rec);
+        }
+      }
+    });
+    const waitFor = (pred, timeoutMs = 8000) => {
+      const existing = records.find(pred);
+      if (existing) return Promise.resolve(existing);
+      return new Promise((res, rej) => {
+        const t = setTimeout(() => rej(new Error('Timed out waiting for RPC')), timeoutMs);
+        waiters.push({ pred, res: r => { clearTimeout(t); res(r); } });
+      });
+    };
+    proc.stdin.write(JSON.stringify({ id: 'n1', type: 'prompt', message: 'Inspect shot', images: [{ type: 'image', data: 'QUJD', mimeType: 'image/png' }] }) + '\n');
+    await waitFor(r => r.type === 'agent_settled');
+    const msg = records.find(r => r.type === 'message_end' && r.message?.role === 'assistant');
+    const txt = msg.message.content.find(b => b.type === 'text')?.text || '';
+    assert.equal(txt, 'imgs=0,fallbackNote=true');
     proc.stdin.end();
     await new Promise(res => proc.once('exit', res));
   } finally {
