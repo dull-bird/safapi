@@ -3,37 +3,39 @@ import Testing
 @testable import SafariPiCore
 
 struct AgentPermissionModeTests {
-    @Test func askOnlyPermitsReadAndInteractiveCardsButBlocksMutationsAndNavigation() {
+    @Test func twoTierModesExposeAskOnlyAndBrowserControlAndMigrateLegacyAssist() {
+        #expect(AgentPermissionMode.allCases == [.askOnly, .browserControl])
+        #expect(AgentPermissionMode.from(raw: "ask_only") == .askOnly)
+        #expect(AgentPermissionMode.from(raw: "browser_control") == .browserControl)
+        #expect(AgentPermissionMode.from(raw: "assist") == .browserControl)
+        #expect(AgentPermissionMode.from(raw: nil) == .browserControl)
+        #expect(AgentPermissionMode.from(raw: "unknown_value") == .browserControl)
+    }
+
+    @Test func askOnlyPermitsReadAndInteractiveCardsButBlocksAllPageOperations() {
         let mode = AgentPermissionMode.askOnly
         for op in ["ping", "current_tab", "list_tabs", "find_tabs", "read_tab", "inspect_tab", "safari_inspect_tab", "locate", "a2ui", "safari_a2ui", "history", "topic", "web_search", "web_read", "deep_analysis", "close_temp_tabs"] {
             #expect(mode.allows(operation: op), "Expected askOnly to allow \(op)")
         }
-        for op in ["highlight_page", "safari_highlight_page", "translate_page", "scroll_page", "fill_field", "open_url", "navigate_tab", "safari_navigate_tab", "click_element", "safari_click_element"] {
+        for op in ["highlight_page", "safari_highlight_page", "translate_page", "video_danmaku", "seek_video", "open_url", "focus_tab", "pin_tab", "fill_field", "scroll_page", "safari_scroll_page", "navigate_tab", "safari_navigate_tab", "click_element", "safari_click_element"] {
             #expect(!mode.allows(operation: op), "Expected askOnly to block \(op)")
         }
     }
 
-    @Test func assistPermitsReadingAidsAndScrollingButBlocksClickAndNavigate() {
-        let mode = AgentPermissionMode.assist
-        for op in ["inspect_tab", "a2ui", "highlight_page", "safari_highlight_page", "translate_page", "video_danmaku", "seek_video", "open_url", "focus_tab", "pin_tab", "fill_field", "scroll_page", "safari_scroll_page"] {
-            #expect(mode.allows(operation: op), "Expected assist to allow \(op)")
-        }
-        for op in ["navigate_tab", "safari_navigate_tab", "click_element", "safari_click_element"] {
-            #expect(!mode.allows(operation: op), "Expected assist to block \(op)")
-        }
-    }
-
-    @Test func browserControlAllowsNavigationAndClickingWhileFailingClosedOnUnknown() {
+    @Test func browserControlAllowsReadingAidsAndNavigationWhileFailingClosedOnUnknown() {
         let mode = AgentPermissionMode.browserControl
-        for op in ["navigate_tab", "safari_navigate_tab", "click_element", "safari_click_element", "scroll_page", "safari_scroll_page", "highlight_page", "a2ui"] {
+        for op in ["inspect_tab", "a2ui", "highlight_page", "safari_highlight_page", "translate_page", "video_danmaku", "seek_video", "open_url", "focus_tab", "pin_tab", "fill_field", "scroll_page", "safari_scroll_page", "navigate_tab", "safari_navigate_tab", "click_element", "safari_click_element"] {
             #expect(mode.allows(operation: op), "Expected browserControl to allow \(op)")
         }
         for unknown in ["bash", "shell", "eval_js", "safari_unknown", "delete_all"] {
             #expect(!mode.allows(operation: unknown), "Expected unknown op \(unknown) to fail closed")
         }
         #expect(AgentPermissionMode.requiredMode(for: "read_tab") == .askOnly)
-        #expect(AgentPermissionMode.requiredMode(for: "highlight_page") == .assist)
-        #expect(AgentPermissionMode.requiredMode(for: "scroll_page") == .assist)
+        #expect(AgentPermissionMode.requiredMode(for: "inspect_tab") == .askOnly)
+        #expect(AgentPermissionMode.requiredMode(for: "a2ui") == .askOnly)
+        #expect(AgentPermissionMode.requiredMode(for: "highlight_page") == .browserControl)
+        #expect(AgentPermissionMode.requiredMode(for: "scroll_page") == .browserControl)
+        #expect(AgentPermissionMode.requiredMode(for: "fill_field") == .browserControl)
         #expect(AgentPermissionMode.requiredMode(for: "navigate_tab") == .browserControl)
         #expect(AgentPermissionMode.requiredMode(for: "click_element") == .browserControl)
     }

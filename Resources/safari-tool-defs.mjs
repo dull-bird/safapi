@@ -366,7 +366,7 @@ export const SAFARI_TOOL_DEFS = [
     name: 'safari_scroll_page',
     operation: 'scroll_page',
     readOnly: false,
-    description: 'Scroll the inspected Safari webpage or its main scrollable container (down, up, top, bottom, or scroll a specific elementId into view) to inspect further sections or tables. Requires documentId from safari_inspect_tab and Read & Assist or Browser Control permission mode.',
+    description: 'Scroll the inspected Safari webpage or its main scrollable container (down, up, top, bottom, or scroll a specific elementId into view) to inspect further sections or tables. Requires documentId from safari_inspect_tab and Browser Control permission mode.',
     inputSchema: {
       type: 'object',
       properties: {
