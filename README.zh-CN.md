@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/dull-bird/safapi/releases/download/v0.9.0/SafaPi-0.9.0-universal.dmg"><strong>下载 macOS 通用版 DMG (v0.9.0)</strong></a> ·
+  <a href="https://github.com/dull-bird/safapi/releases/download/v0.10.0/SafaPi-0.10.0-universal.dmg"><strong>下载 macOS 通用版 DMG (v0.10.0)</strong></a> ·
   <a href="https://dull-bird.github.io/safapi/">官网主页</a> ·
   <a href="README.md">English</a> ·
   <a href="CHANGELOG.md">更新日志</a> ·
@@ -101,7 +101,11 @@
 
 ---
 
-## v0.9.0 核心升级
+## v0.10.0 核心升级
+
+- **标签页绑定工作区与衍生 Tab 自动继承**：在对话栏即可为当前对话绑定本地文件夹（支持在 Finder 中显示、加入最近工作区、移出当前标签页与解绑），并支持跨重启持久化；Agent 打开、`Cmd+Click` 同窗相邻新建或同属原生标签页组的衍生标签页会自动继承该绑定。
+- **Fail-Closed 工作区工具与 Pi / ACP 双后端权限门禁**：新增 7 个受控 `workspace_*` 工具，未绑定工作区时本地文件读写与命令行权限严格为零；显式绑定工作区后通过 POSIX `realpath`/`lstat` 严格校验越界与软链接，写改受「浏览操控」门禁保护，移入废纸篓与执行命令始终暂停弹出内联确认卡片。
+- **多模态本地文件附件**：支持 `⌘V` 粘贴、拖拽或 `+` 菜单上传图片、视频（时长与 4 帧关键帧抽帧）、音频、PDF 文本与代码/通用文件；工作区内文件原位引用不复制，外部文件私有暂存至 `~/Library/Application Support/SafariPi/attachments/<scopeID>/` 并随作用域删除自动清理。
 
 - **纯 Agent CLI 沉浸式翻译**：首屏可视区优先，由 3 路预热 ACP 会话池并发翻译（`safari_translate_page`），直接由本机 Agent CLI 驱动——**绝不需要** DeepL 或 Google Translate 额外密钥。默认**严格跟随当前聊天模型**（`follow`），并可在翻译菜单与设置里一键改为 **自动（最快/最省）** 或独立指定模型。
 - **双档可控权限模式 & 安全网页操控**：输入框左下角和设置页均支持随时在**只读问答**（仅读网页与互动选择）与**浏览操控**（默认，含网页标重点、翻译、滚动、表单草稿及安全控制台点击 `safari_click_element` 与跳转 `safari_navigate_tab`）间切换——同时始终由宿主硬拦截付款、购买、删除、密码及非搜索表单提交。
@@ -130,8 +134,8 @@
 
 ## Fail-Closed 安全边界（明确不做）
 
-- **绝不**向 ACP 子进程传递 `--dangerously-skip-permissions`。所有工具调用必须经过 `session/request_permission` 严格白名单，仅放行 `mcp_safapi_*` / `mcp__safapi__*`。
-- **绝不**向模型开放 shell、终端执行、任意路径写盘或任意 JS 注入能力；所有页面操作均受当前**只读问答 / 浏览操控**双档权限开关严格门禁。
+- **绝不**向 ACP 子进程传递 `--dangerously-skip-permissions`。`session/request_permission` 仅放行 `mcp_safapi_*` / `mcp__safapi__*` 工具，且仅在用户显式绑定文件夹后允许受工作区边界约束的读写，同时将命令执行与删除请求统一交由宿主内联确认。
+- **未绑定工作区时本地文件系统与命令权限为零**（仅允许只读当前作用域的暂存附件）；即便显式绑定本地文件夹，所有路径仍经 POSIX `realpath`/`lstat` 防穿越与防软链接逃逸校验，移入废纸篓与执行命令始终需内联人工确认，且绝不注入任意 JS。
 - **绝不**点击付款/下单/充值/删除/销毁按钮、绝不自动提交非搜索表单或发送邮件、绝不向密码 / 验证码 / 银行卡输入框填值，也不会私自关闭个人标签页。
 - **绝不**改写你的全局 `~/.pi/agent/settings.json`、`auth.json` 或系统级 `npm -g` 环境。
 - **绝不**在公开 DMG 中携带任何 API Key、登录态、个人凭证或遥测逻辑。
@@ -142,7 +146,7 @@
 
 ### 方式一：下载通用版 DMG（macOS 14+，兼容 Apple Silicon 与 Intel）
 
-1. 在 [GitHub Releases (v0.9.0)](https://github.com/dull-bird/safapi/releases/tag/v0.9.0) 下载 [**SafaPi-0.9.0-universal.dmg**](https://github.com/dull-bird/safapi/releases/download/v0.9.0/SafaPi-0.9.0-universal.dmg)。
+1. 在 [GitHub Releases (v0.10.0)](https://github.com/dull-bird/safapi/releases/tag/v0.10.0) 下载 [**SafaPi-0.10.0-universal.dmg**](https://github.com/dull-bird/safapi/releases/download/v0.10.0/SafaPi-0.10.0-universal.dmg)。
 2. 将 `SafaPi.app` 拖入`应用程序`（`/Applications`）。
 3. 公开开源 DMG 采用纯 **ad-hoc 匿名签名**（未经 Apple 公证），首次打开前请在终端执行一次清除隔离属性即可：
 

@@ -9,6 +9,7 @@ SafaPi is designed with fail-closed isolation boundaries between untrusted webpa
    - Agent backends run with built-in tools, global extensions, global skills, and shell access disabled where supported.
    - All ACP backends (`agy`, `claude-code-acp`, `codex-acp`, `kimi`) communicate with SafaPi over a private `0600` Unix domain socket (`SAFAPI_MCP_TOKEN` bearer check).
    - `session/request_permission` rejects any tool call outside the explicit `safapi` MCP namespace (`mcp_safapi_*` / `mcp__safapi__*`). Flags like `--dangerously-skip-permissions` are never used.
+   - Unbound conversations retain zero local filesystem or shell access (except read-only access to the active scope's staged attachments under `~/Library/Application Support/SafariPi/attachments/<scopeID>/`). When a user explicitly binds a local workspace folder, every path check enforces POSIX `realpath`/`lstat` containment, while `workspace_delete` (Trash), `workspace_run_command`, and ACP execute/delete permission requests always pause for explicit inline host confirmation.
 3. **No Silent Actions**: SafaPi never auto-submits forms, clicks Send, performs payments, edits Safari preferences, or closes user tabs automatically (`safari_close_temp_tabs` explicitly refuses).
 4. **Isolated Runtimes & Profiles**:
    - SafaPi never mutates `~/.pi/agent/settings.json` or `~/.pi/agent/auth.json`.

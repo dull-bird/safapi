@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.10.0
+
+### Highlights
+- **Tab-Bound Local Workspace Folders & Derived Tab Inheritance**:
+  - Bind a local folder per conversation/tab right from the conversation bar (with Finder reveal, Join recent workspace, Detach current tab, and Unbind), persisted across restarts.
+  - Automatically inherits workspace bindings onto derived Safari tabs opened via agent `open_url` / `click_element`, same-window adjacent new tabs, or native Safari Tab Groups, and injects `[SafaPi Workspace: ...]` awareness into model context.
+- **Fail-Closed Workspace Tools & Unified Pi / ACP Routing**:
+  - Adds 7 bounded `workspace_*` tools (30 tools total). Unbound chats retain zero local filesystem or shell permissions (except read-only access to the active scope's staged attachments).
+  - Explicitly bound folders enforce POSIX `realpath` + `lstat` containment blocking traversal, escaping symlinks, and forbidden system roots: `workspace_list` / `workspace_read` / `workspace_search` run in both **Ask Only** and **Browser Control**, `workspace_write` / `workspace_edit` require **Browser Control**, and `workspace_delete` (moves to Trash) + `workspace_run_command` always pause for inline confirmation.
+  - Routes per-scope `activeWorkspaceCwd` across ACP sessions without affecting background translation/reading tasks, enforces fail-closed `fs/read_text_file` & `fs/write_text_file` boundaries, and forwards execute/delete `session/request_permission` prompts to inline host confirmation cards.
+- **Multimodal Local File Attachments**:
+  - Paste (`⌘V`), drag-drop, or pick (`+` menu) images, video (duration + 4-keyframe sampling), audio, PDF (text extraction), code/text previews, and generic files.
+  - Files inside the bound workspace are referenced in place without copying; external files are staged privately under `~/Library/Application Support/SafariPi/attachments/<scopeID>/` (`0700`/`0600`) and cleaned up on scope deletion.
+  - Serializes `<attached_files>` context alongside native image/audio blocks with ACP capability checks and automatic text fallback.
+
 ## 0.9.0
 
 ### Highlights

@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/dull-bird/safapi/releases/download/v0.9.0/SafaPi-0.9.0-universal.dmg"><strong>Download macOS DMG (v0.9.0)</strong></a> ·
+  <a href="https://github.com/dull-bird/safapi/releases/download/v0.10.0/SafaPi-0.10.0-universal.dmg"><strong>Download macOS DMG (v0.10.0)</strong></a> ·
   <a href="https://dull-bird.github.io/safapi/">Homepage</a> ·
   <a href="README.zh-CN.md">简体中文</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
@@ -101,7 +101,11 @@ Ordinary users shouldn't have to know what "A2UI" is or ask for UI components by
 
 ---
 
-## Highlights in v0.9.0
+## Highlights in v0.10.0
+
+- **Tab-Bound Workspace Folders & Derived Tab Inheritance**: Bind a local folder per conversation/tab right from the bar (Finder reveal, Join recent workspace, Detach tab, Unbind). Derived Safari tabs opened via agent actions, adjacent same-window clicks, or native Tab Groups inherit the binding automatically across restarts.
+- **Fail-Closed Workspace Tools & ACP Routing**: Adds 7 bounded `workspace_*` tools while keeping unbound chats at zero local filesystem or shell permissions; inside an explicitly bound folder, POSIX `realpath`/`lstat` containment protects against escapes, write/edit actions follow **Browser Control**, and Trash deletion / shell commands always pause for inline confirmation across both Pi and ACP backends.
+- **Multimodal Local File Attachments**: Paste (`⌘V`), drag-drop, or pick images, video (keyframe sampling), audio, PDF text, and code/files cleanly — in-workspace files are referenced in place without copying, while external files stage privately under `~/Library/Application Support/SafariPi/attachments/<scopeID>/` with `<attached_files>` context and native image/audio blocks.
 
 - **Pure Agent CLI Immersive Translate**: Viewport-first parallel translation directly inside Safari (`safari_translate_page`) powered exclusively by your local Agent CLI with a warm 3-worker ACP session pool — zero external DeepL or Google Translate API keys. Defaults to matching your active chat model (`Follow Chat Model`), with one-click `Auto (Fastest/Cheapest)` or explicit model overrides.
 - **2-Mode Permission Control & Safe Browser Operations**: Switch anytime right from the composer bar between **Ask Only** (read-only Q&A and interactive choice cards) and **Browser Control** (default — highlights, translation, scrolling, form drafting, console URL navigation via `safari_navigate_tab`, and safe menu/filter/pagination clicking via `safari_click_element`), while hard-blocking payments, deletions, passwords, and non-search submits.
@@ -130,8 +134,8 @@ Bring the subscriptions or API credentials you already run in terminal. Configur
 
 ## Fail-Closed Security Boundaries
 
-- **Never** passes `--dangerously-skip-permissions` to ACP subprocesses. Tool execution passes through a strict JSON-RPC `session/request_permission` whitelist allowing only SafaPi's scoped `mcp_safapi_*` / `mcp__safapi__*` tools.
-- **Never** gives models shell access, arbitrary filesystem writes, or arbitrary JavaScript injection outside bounded DOM inspect, highlight, translate, scroll, safe menu/filter clicking, in-tab navigation, and draft operations gated by your selected Permission Mode (**Ask Only** / **Browser Control**).
+- **Never** passes `--dangerously-skip-permissions` to ACP subprocesses. JSON-RPC `session/request_permission` allows SafaPi's scoped `mcp_safapi_*` / `mcp__safapi__*` tools, allows bounded in-workspace read/write only when a user explicitly binds a folder, and routes execute/delete tool calls to inline user confirmation.
+- **Zero local filesystem or shell access in unbound chats** (apart from read-only access to the active scope's staged attachments); even inside an explicitly **bound** workspace folder, POSIX `realpath`/`lstat` containment blocks traversal and escaping symlinks, `workspace_delete` (Trash) and `workspace_run_command` always require inline confirmation, and no arbitrary JavaScript executes outside bounded DOM tools gated by **Ask Only** / **Browser Control**.
 - **Never** auto-submits non-search forms, clicks Send on email/chat, clicks purchase/payment/delete/terminate controls, writes to password/OTP/card inputs, or closes personal browser tabs.
 - **Never** mutates your global `~/.pi/agent/settings.json` or `~/.pi/agent/auth.json`.
 - **Never** bundles API keys, personal tokens, accounts, or telemetry in public releases.
@@ -142,7 +146,7 @@ Bring the subscriptions or API credentials you already run in terminal. Configur
 
 ### Option 1: Install Universal DMG (macOS 14+, Apple Silicon & Intel)
 
-1. Download [**SafaPi-0.9.0-universal.dmg**](https://github.com/dull-bird/safapi/releases/download/v0.9.0/SafaPi-0.9.0-universal.dmg) from [Releases](https://github.com/dull-bird/safapi/releases/tag/v0.9.0).
+1. Download [**SafaPi-0.10.0-universal.dmg**](https://github.com/dull-bird/safapi/releases/download/v0.10.0/SafaPi-0.10.0-universal.dmg) from [Releases](https://github.com/dull-bird/safapi/releases/tag/v0.10.0).
 2. Drag `SafaPi.app` into `/Applications`.
 3. Public open-source builds are strictly **ad-hoc signed** (`Signature=adhoc`) without Apple notarization — clear the macOS quarantine attribute once in Terminal before first launch:
 
@@ -191,7 +195,7 @@ python3 -m unittest discover -s Tests/Packaging -p 'test_*.py'
 
 # Build ad-hoc public universal DMG and verify payload
 SIGN_IDENTITY=- ./scripts/package-dmg.sh
-python3 scripts/check-dmg.py dist/SafaPi-0.9.0-universal.dmg
+python3 scripts/check-dmg.py dist/SafaPi-0.10.0-universal.dmg
 dist/SafaPi.app/Contents/MacOS/SafaPi --self-test
 ```
 

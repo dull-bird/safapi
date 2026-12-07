@@ -803,7 +803,7 @@ try {
   const initRes = await acpCall('initialize', {
     protocolVersion: 1,
     clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: false },
-    clientInfo: { name: 'SafaPi', version: '0.9.0' },
+    clientInfo: { name: 'SafaPi', version: '0.10.0' },
   }, 25000);
   agentCapabilities = initRes?.agentCapabilities || {};
 
