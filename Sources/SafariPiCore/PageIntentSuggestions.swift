@@ -63,6 +63,7 @@ public enum PageIntentSuggestions {
 
     public static let persistentHighlightActionID = "persistent-highlight-page"
     public static let persistentClearHighlightsActionID = "persistent-clear-highlights"
+    public static let persistentScanChapterActionID = "persistent-scan-canvas-chapter"
 
     public static let allowedIcons: Set<String> = [
         "sparkles", "doc.text.magnifyingglass", "cpu", "exclamationmark.triangle",
@@ -105,6 +106,59 @@ public enum PageIntentSuggestions {
             label: label,
             prompt: "请先用 safari_inspect_tab 核实当前 Safari 网页的 documentId 与最新段落块，再主动调用 safari_highlight_page（action=\"apply\"）在网页上标出 3 到 5 处最有价值的核心结论、关键概念或避坑提示（quote 必须一字不差，note 用简洁大白话点透原因），最后用一两句告诉我都标了哪几处。",
             icon: "highlighter",
+            requiresClarification: false,
+            source: .local
+        )
+    }
+
+    public static func isWeReadReaderURL(_ rawURL: String) -> Bool {
+        guard let url = SafariBrowserPolicy.publicWebURL(rawURL),
+              let host = url.host?.lowercased() else { return false }
+        return (host == "weread.qq.com" || host.hasSuffix(".weread.qq.com"))
+            && url.path.lowercased().hasPrefix("/web/reader/")
+    }
+
+    public static func scanChapterAction(
+        scannedScreens: Int = 0,
+        isComplete: Bool = false,
+        isScanning: Bool = false,
+        language: ResolvedAppLanguage = .zh
+    ) -> ChatQuickAction {
+        if language == .en {
+            let label: String
+            if isScanning {
+                label = "Scanning…"
+            } else if isComplete && scannedScreens > 0 {
+                label = "Rescan Chapter (\(scannedScreens))"
+            } else if scannedScreens > 0 {
+                label = "Scan Chapter (\(scannedScreens))"
+            } else {
+                label = "Scan Chapter"
+            }
+            return ChatQuickAction(
+                id: persistentScanChapterActionID,
+                label: label,
+                prompt: "",
+                icon: "book.closed",
+                requiresClarification: false,
+                source: .local
+            )
+        }
+        let label: String
+        if isScanning {
+            label = "通读中…"
+        } else if isComplete && scannedScreens > 0 {
+            label = "重读本章 (\(scannedScreens)屏)"
+        } else if scannedScreens > 0 {
+            label = "通读本章 (\(scannedScreens)屏)"
+        } else {
+            label = "通读本章"
+        }
+        return ChatQuickAction(
+            id: persistentScanChapterActionID,
+            label: label,
+            prompt: "",
+            icon: "book.closed",
             requiresClarification: false,
             source: .local
         )
@@ -225,6 +279,51 @@ If subtitles are incomplete, sampled, or unavailable, state coverage clearly in 
               !trimmedURL.hasPrefix("favorites:"),
               !trimmedURL.hasPrefix("safari:") else {
             return []
+        }
+
+        if isWeReadReaderURL(trimmedURL) {
+            if language == .en {
+                return [
+                    ChatQuickAction(
+                        id: "local-weread-chapter",
+                        label: "Summarize Chapter",
+                        prompt: "Summarize the full current chapter based on the captured book text: core thesis, argument flow, key mechanisms or experiments, and practical takeaways.",
+                        icon: "doc.text.magnifyingglass"
+                    ),
+                    ChatQuickAction(
+                        id: "local-weread-page",
+                        label: "Explain This Page",
+                        prompt: "Explain the concepts, reasoning, and subtle details on the currently visible book page from first principles in plain language.",
+                        icon: "lightbulb"
+                    ),
+                    ChatQuickAction(
+                        id: "local-weread-quiz",
+                        label: "Quiz Me",
+                        prompt: "Create a quick 2-question interactive comprehension check (using safari_a2ui ChoicePicker) based strictly on what we have read in this chapter.",
+                        icon: "checklist"
+                    )
+                ]
+            }
+            return [
+                ChatQuickAction(
+                    id: "local-weread-chapter",
+                    label: "总结本章核心",
+                    prompt: "请基于已识别的当前章节全文，用大白话梳理整章主线、核心论证/实验依据、关键概念与最值得记住的结论。",
+                    icon: "doc.text.magnifyingglass"
+                ),
+                ChatQuickAction(
+                    id: "local-weread-page",
+                    label: "讲透当前页",
+                    prompt: "从第一性原理出发，把眼前这页书里的核心概念、因果机制和容易误解的地方讲透。",
+                    icon: "lightbulb"
+                ),
+                ChatQuickAction(
+                    id: "local-weread-quiz",
+                    label: "考考我",
+                    prompt: "严格基于本章已读内容，主动用交互卡片（safari_a2ui ChoicePicker）出 2 道检验理解的选择题考考我。",
+                    icon: "checklist"
+                )
+            ]
         }
 
         let intent = detectIntent(url: trimmedURL, title: title, pageKind: pageKind, hasVideo: hasVideo, isLiveUpdating: isLiveUpdating)

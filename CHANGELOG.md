@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.11.0
+
+### Highlights
+- **WeRead Web (`weread.qq.com`) Canvas Book Reader Support via On-Device Apple Vision OCR**:
+  - Reads visible WeRead `<canvas>` book surfaces (compositing resolved CSS page background color so both Light and Dark themes render cleanly) with native macOS `Vision` (`VNRecognizeTextRequest`), requiring zero extra macOS permissions, zero browser extensions, and zero cloud OCR uploads.
+  - Reconstructs dual-page horizontal spreads and vertical scroll pages into ordered Chinese/English paragraphs with per-character canvas-local CSS bounding boxes, while gracefully degrading on cross-origin tainted canvases.
+- **Default Bounded Full-Chapter Scanning & Chapter Buffer**:
+  - In **Browser Control** mode, asking a question in a new WeRead chapter (or clicking the **Scan Chapter / 通读本章** quick chip) automatically scans the full active chapter (up to 20 spreads / 40 pages, bounded strictly by `.readerCatalog_list_item_selected` chapter boundaries), pipelines background Vision OCR while turning pages/scrolling, and automatically restores your exact starting page.
+  - Caches every scanned spread and the deduplicated full chapter text in memory so follow-up questions, chapter summaries, quizzes, and page highlights are instant within the chapter; in **Ask Only** mode, reads only the visible screen without turning pages.
+- **On-Page Canvas Coordinate Highlights & Auto-Clear on Page Flip**:
+  - Extends `safari_highlight_page` and clickable `safari_locate` citations to draw translucent highlighter bands, bottom underlines, outer-margin badges (left margin for left page, right margin for right page), and plain-text note tooltips directly over WeRead `<canvas>` sentences without polluting WeRead cloud notes.
+  - Automatically validates pixel fingerprints and clears local Canvas highlights the moment you turn a page, change chapters, or resize the window.
+
 ## 0.10.0
 
 ### Highlights

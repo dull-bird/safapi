@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/dull-bird/safapi/releases/download/v0.10.0/SafaPi-0.10.0-universal.dmg"><strong>下载 macOS 通用版 DMG (v0.10.0)</strong></a> ·
+  <a href="https://github.com/dull-bird/safapi/releases/download/v0.11.0/SafaPi-0.11.0-universal.dmg"><strong>下载 macOS 通用版 DMG (v0.11.0)</strong></a> ·
   <a href="https://dull-bird.github.io/safapi/">官网主页</a> ·
   <a href="README.md">English</a> ·
   <a href="CHANGELOG.md">更新日志</a> ·
@@ -101,8 +101,10 @@
 
 ---
 
-## v0.10.0 核心升级
+## v0.11.0 核心升级
 
+- **微信读书网页版（`weread.qq.com`）本地 Vision OCR 与默认整章通读**：零额外系统权限、零扩展，直接调用 macOS 原生 Apple Vision（`VNRecognizeTextRequest`）本地识别 Canvas 书页文字与字级坐标（兼容深色/浅色主题与双栏/竖屏排版，遇跨域受保护插图优雅降级）；在默认「浏览操控」模式下，本章首次提问或点击**「通读本章」**即在当前章节边界内自动扫读整章（上限 20 屏 ≈ 40 页）并精准回到原页，整章常驻本机内存缓存，后续追问、总结与出题秒级响应。
+- **Canvas 书页原位标重点与翻页自动清除**：`safari_highlight_page` 与原文引用定位现已支持微信读书 Canvas 书页，按精确句子坐标渲染本机只读荧光笔底色、下划线、左右外侧页边标签与点击批注浮窗，绝不污染微信读书云端划线；翻页、切章或缩放窗口时基于画布像素指纹自动清除过期高亮。
 - **标签页绑定工作区与衍生 Tab 自动继承**：在对话栏即可为当前对话绑定本地文件夹（支持在 Finder 中显示、加入最近工作区、移出当前标签页与解绑），并支持跨重启持久化；Agent 打开、`Cmd+Click` 同窗相邻新建或同属原生标签页组的衍生标签页会自动继承该绑定。
 - **Fail-Closed 工作区工具与 Pi / ACP 双后端权限门禁**：新增 7 个受控 `workspace_*` 工具，未绑定工作区时本地文件读写与命令行权限严格为零；显式绑定工作区后通过 POSIX `realpath`/`lstat` 严格校验越界与软链接，写改受「浏览操控」门禁保护，移入废纸篓与执行命令始终暂停弹出内联确认卡片。
 - **多模态本地文件附件**：支持 `⌘V` 粘贴、拖拽或 `+` 菜单上传图片、视频（时长与 4 帧关键帧抽帧）、音频、PDF 文本与代码/通用文件；工作区内文件原位引用不复制，外部文件私有暂存至 `~/Library/Application Support/SafariPi/attachments/<scopeID>/` 并随作用域删除自动清理。
@@ -146,7 +148,7 @@
 
 ### 方式一：下载通用版 DMG（macOS 14+，兼容 Apple Silicon 与 Intel）
 
-1. 在 [GitHub Releases (v0.10.0)](https://github.com/dull-bird/safapi/releases/tag/v0.10.0) 下载 [**SafaPi-0.10.0-universal.dmg**](https://github.com/dull-bird/safapi/releases/download/v0.10.0/SafaPi-0.10.0-universal.dmg)。
+1. 在 [GitHub Releases (v0.11.0)](https://github.com/dull-bird/safapi/releases/tag/v0.11.0) 下载 [**SafaPi-0.11.0-universal.dmg**](https://github.com/dull-bird/safapi/releases/download/v0.11.0/SafaPi-0.11.0-universal.dmg)。
 2. 将 `SafaPi.app` 拖入`应用程序`（`/Applications`）。
 3. 公开开源 DMG 采用纯 **ad-hoc 匿名签名**（未经 Apple 公证），首次打开前请在终端执行一次清除隔离属性即可：
 

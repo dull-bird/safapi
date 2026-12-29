@@ -24,7 +24,8 @@ let package = Package(
                 .linkedFramework("ApplicationServices"),
                 .linkedFramework("Carbon"),
                 .linkedFramework("OSAKit"),
-                .linkedFramework("SafariServices")
+                .linkedFramework("SafariServices"),
+                .linkedFramework("Vision")
             ]
         ),
         .testTarget(name: "SafariPiAppTests", dependencies: ["SafariPiApp"], path: "Tests/SafariPiAppTests"),

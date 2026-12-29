@@ -88,7 +88,7 @@ export const SAFARI_TOOL_DEFS = [
     name: 'safari_inspect_tab',
     operation: 'inspect_tab',
     readOnly: true,
-    description: 'Read fresh rendered page: documentId, paragraph and table-row blocks with citationURL, selection, visible editable fields/old values, interactive controls (buttons/menus/tabs/links with hazard flags), scroll metrics, video time and accessible captions. No audio or OCR. Must inspect before fill, click, or seek.',
+    description: 'Read fresh rendered page: documentId, paragraph and table-row blocks with citationURL, selection, visible editable fields/old values, interactive controls (buttons/menus/tabs/links with hazard flags), scroll metrics, video time and accessible captions. On supported Canvas e-book readers (WeRead Web), runs local on-device macOS Vision OCR for current-screen blocks (highlightable via safari_highlight_page) and bounded active-chapter reading. Must inspect before fill, click, highlight, or seek.',
     inputSchema: {
       type: 'object',
       properties: {

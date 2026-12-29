@@ -33,7 +33,7 @@ final class SafariTabMonitor: ObservableObject {
     private var operationGeneration = 0
     private var operationsPaused = false
 
-    func pauseOperations() { operationsPaused = true; operationGeneration += 1; preparationTask?.cancel() }
+    func pauseOperations() { operationsPaused = true; operationGeneration += 1; preparationTask?.cancel(); canvasScanTask?.cancel(); isScanningCanvasChapter = false }
     func resumeOperations() {
         operationsPaused = false; operationGeneration += 1
         schedulePreparation()
@@ -64,7 +64,19 @@ final class SafariTabMonitor: ObservableObject {
         }
     }
     @Published private(set) var pageStatus: String = "当前页正文随提问读取"
+    @Published private(set) var isScanningCanvasChapter: Bool = false
+    private struct CanvasCitationGeometry {
+        let surfaceId: String
+        let rects: [CanvasCSSRect]
+        let canvasWidth: Double
+        let canvasHeight: Double
+        let fingerprint: String
+    }
     private var citations: [String: SafariCitation] = [:]
+    private var canvasCitations: [String: CanvasCitationGeometry] = [:]
+    private let canvasOCRCache = CanvasOCRSnapshotCache(maxEntries: 24)
+    private var weReadChapterBuffer = WeReadChapterBuffer()
+    private var canvasScanTask: Task<Void, Never>?
     private var inspectedPages: [String: [String: Any]] = [:]
     private var captionObservations: [[String: Any]] = []
     private var observedURL: String?
@@ -740,7 +752,31 @@ final class SafariTabMonitor: ObservableObject {
         return (target, false, nil)
     }
 
-    func inspectTab(tabId: String? = nil, reason: String? = nil) async throws -> [String: Any] {
+    func scanCurrentWeReadChapterManually() async {
+        let lang = preferences.resolvedLanguage
+        guard !isScanningCanvasChapter else { return }
+        await refreshNow(force: true)
+        guard let tab = registry.activeTab, PageIntentSuggestions.isWeReadReaderURL(tab.url) else {
+            pageStatus = L10n.t("当前标签页不是微信读书阅读页", "Active tab is not a WeRead book page", lang)
+            return
+        }
+        if !permissionMode.allows(operation: "scroll_page") {
+            pageStatus = L10n.t("只读问答模式不自动翻页，将仅识别当前屏；切到「浏览操控」可一键通读整章", "Ask Only mode will not turn pages; scanning visible screen only", lang)
+        }
+        do {
+            _ = try await inspectTab(tabId: tab.id, reason: "manual WeRead chapter scan", allowChapterScan: true, forceChapterScan: true)
+        } catch {
+            let msg = (error as? SafariContextError)?.localizedMessage(for: lang) ?? error.localizedDescription
+            pageStatus = L10n.t("通读本章失败：\(msg)", "Chapter scan failed: \(msg)", lang)
+        }
+    }
+
+    func inspectTab(
+        tabId: String? = nil,
+        reason: String? = nil,
+        allowChapterScan: Bool = true,
+        forceChapterScan: Bool = false
+    ) async throws -> [String: Any] {
         let generation = operationGeneration, scope = workspace.scopeID
         await refreshNow(force: true)
         guard !operationsPaused, generation == operationGeneration, scope == workspace.scopeID else { throw SafariContextError.pageTransition }
@@ -760,12 +796,85 @@ final class SafariTabMonitor: ObservableObject {
         guard let doc = page["documentId"] as? String, page["url"] as? String == tab.url else {
             throw SafariContextError.executionFailed("页面在读取期间已导航，请重新读取")
         }
+        if let liveHL = page["activeHighlights"] as? Int {
+            companion.recordExternalHighlightsCount(liveHL, tabID: tab.id)
+        }
         page["tabId"] = tab.id
+
+        var canvasParagraphsByID: [String: CanvasOCRParagraph] = [:]
+        var activeCanvasFingerprint = ""
+        if var canvasSummary = page["canvasReader"] as? [String: Any],
+           (page["blocks"] as? [[String: Any]] ?? []).isEmpty {
+            let enriched = try await enrichWeReadCanvasPage(
+                tab: tab,
+                documentId: doc,
+                initialSummary: canvasSummary,
+                generation: generation,
+                scope: scope,
+                allowChapterScan: allowChapterScan,
+                forceChapterScan: forceChapterScan
+            )
+            guard !operationsPaused, generation == operationGeneration, scope == workspace.scopeID else { throw SafariContextError.pageTransition }
+            activeCanvasFingerprint = enriched.snapshot.fingerprint
+            for p in enriched.snapshot.paragraphs {
+                canvasParagraphsByID[p.elementId] = p
+            }
+            page["blocks"] = enriched.snapshot.paragraphs.map { paragraph -> [String: Any] in
+                [
+                    "elementId": paragraph.elementId,
+                    "text": paragraph.text,
+                    "tag": paragraph.kind == "heading" ? "h2" : "p",
+                    "surfaceId": paragraph.surfaceId
+                ]
+            }
+            page["excerpt"] = enriched.excerpt
+            canvasSummary["fingerprint"] = enriched.snapshot.fingerprint
+            canvasSummary["tainted"] = enriched.snapshot.isAllTainted
+            canvasSummary["taintedSurfaceCount"] = enriched.snapshot.taintedSurfaceCount
+            canvasSummary["totalSurfaceCount"] = enriched.snapshot.totalSurfaceCount
+            canvasSummary["currentScreenParagraphs"] = enriched.snapshot.paragraphs.count
+            canvasSummary["chapterScannedScreens"] = enriched.chapterScreenCount
+            canvasSummary["isCompleteChapter"] = enriched.isCompleteChapter
+            canvasSummary["chapterTruncated"] = enriched.chapterTruncated
+            if !enriched.previousScreens.isEmpty {
+                canvasSummary["previouslyReadPages"] = enriched.previousScreens.map { s in
+                    [
+                        "chapterTitle": s.chapterTitle,
+                        "pageInfo": s.pageInfo,
+                        "excerpt": s.excerpt
+                    ]
+                }
+            }
+            page["canvasReader"] = canvasSummary
+            if enriched.snapshot.isAllTainted {
+                page["limitations"] = [
+                    "当前书页包含受跨域保护的图像画布，无法读取像素；请直接粘贴文字或 ⌘V 粘贴截图继续提问。",
+                    "WeRead canvas on this screen is cross-origin tainted; paste text or a screenshot instead."
+                ]
+            }
+            companion.updateCanvasChapterStatus(
+                screensCount: enriched.chapterScreenCount,
+                isComplete: enriched.isCompleteChapter,
+                chapterTitle: enriched.snapshot.chapterTitle,
+                url: tab.url
+            )
+        }
+
         let blocks = (page["blocks"] as? [[String: Any]] ?? []).map { block -> [String: Any] in
             var block = block
             if let element = block["elementId"] as? String, let quote = block["text"] as? String {
                 let citation = SafariCitation(tabId: tab.id, url: tab.url, documentId: doc, elementId: element, quote: quote)
                 citations[citation.id] = citation
+                if let canvasPara = canvasParagraphsByID[element], !activeCanvasFingerprint.isEmpty {
+                    let rects = canvasPara.lines.map(\.rect).filter(\.isValid)
+                    canvasCitations[citation.id] = CanvasCitationGeometry(
+                        surfaceId: canvasPara.surfaceId,
+                        rects: rects.isEmpty ? [canvasPara.boundingRect] : rects,
+                        canvasWidth: canvasPara.canvasWidth,
+                        canvasHeight: canvasPara.canvasHeight,
+                        fingerprint: activeCanvasFingerprint
+                    )
+                }
                 block["citationURL"] = citation.link
             }
             return block
@@ -774,6 +883,7 @@ final class SafariTabMonitor: ObservableObject {
             // Keep current-page links; expired historical links fail visibly, never jump heuristically.
             let currentIds = Set(blocks.compactMap { ($0["citationURL"] as? String)?.components(separatedBy: "/").last })
             citations = citations.filter { currentIds.contains($0.key) }
+            canvasCitations = canvasCitations.filter { currentIds.contains($0.key) }
         }
         page["blocks"] = blocks
         page["captionObservations"] = observedURL == tab.url ? captionObservations : []
@@ -786,8 +896,536 @@ final class SafariTabMonitor: ObservableObject {
         inspectedPages[tab.id] = page
         if inspectedPages.count > 12 { inspectedPages = [tab.id: page] }
         videoObservationBlocked = false
-        pageStatus = L10n.t("已读取：\(tab.title)", "Read: \(tab.title)", preferences.resolvedLanguage)
+        let lang = preferences.resolvedLanguage
+        if let cr = page["canvasReader"] as? [String: Any] {
+            let screens = cr["chapterScannedScreens"] as? Int ?? 0
+            let complete = cr["isCompleteChapter"] as? Bool == true
+            if cr["tainted"] as? Bool == true {
+                pageStatus = L10n.t("微信读书当前页含受保护画布，可粘贴文字或截图提问", "WeRead page canvas is protected; paste text or screenshot", lang)
+            } else if complete && screens > 0 {
+                pageStatus = L10n.t("已通读微信读书本章（共 \(screens) 屏）", "Scanned WeRead chapter (\(screens) screens)", lang)
+            } else if screens > 0 {
+                pageStatus = L10n.t("已识别微信读书当前页（本章累计 \(screens) 屏）", "Read WeRead page (\(screens) screens buffered)", lang)
+            } else {
+                pageStatus = L10n.t("已读取：\(tab.title)", "Read: \(tab.title)", lang)
+            }
+        } else {
+            pageStatus = L10n.t("已读取：\(tab.title)", "Read: \(tab.title)", lang)
+        }
         return page
+    }
+
+    private struct EnrichedCanvasResult {
+        let snapshot: CanvasOCRSnapshot
+        let excerpt: String
+        let chapterScreenCount: Int
+        let isCompleteChapter: Bool
+        let chapterTruncated: Bool
+        let previousScreens: [BufferedCanvasScreen]
+    }
+
+    private func captureAndRecognizeVisibleCanvas(
+        tab: TrackedTabInfo,
+        documentId: String,
+        summary: [String: Any]
+    ) async throws -> CanvasOCRSnapshot {
+        let fp = summary["fingerprint"] as? String ?? ""
+        if !fp.isEmpty, let cached = canvasOCRCache.get(url: tab.url, documentId: documentId, fingerprint: fp) {
+            return cached
+        }
+        let capture = try await bridge.pageOperation(tab: tab, request: [
+            "operation": "canvas_capture",
+            "url": tab.url,
+            "documentId": documentId,
+            "maxEdge": 1560
+        ])
+        let capReader = capture["canvasReader"] as? [String: Any] ?? summary
+        let rawSurfaces = capture["surfaces"] as? [[String: Any]] ?? []
+        let parsedSurfaces = CanvasVisionOCR.parseCapturedSurfaces(from: rawSurfaces)
+        let taintedCount = parsedSurfaces.filter(\.tainted).count
+        let paragraphs = await CanvasVisionOCR.recognize(surfaces: parsedSurfaces)
+        let finalFP = (capReader["fingerprint"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? fp
+        let snapshot = CanvasOCRSnapshot(
+            url: tab.url,
+            documentId: documentId,
+            fingerprint: finalFP.isEmpty ? UUID().uuidString : finalFP,
+            bookTitle: capReader["bookTitle"] as? String ?? tab.title,
+            chapterTitle: capReader["chapterTitle"] as? String ?? "",
+            pageInfo: capReader["pageInfo"] as? String ?? "",
+            layoutMode: capReader["layoutMode"] as? String ?? "horizontal",
+            paragraphs: paragraphs,
+            totalSurfaceCount: parsedSurfaces.count,
+            taintedSurfaceCount: taintedCount,
+            capturedAt: Date()
+        )
+        canvasOCRCache.put(snapshot)
+        return snapshot
+    }
+
+    private func enrichWeReadCanvasPage(
+        tab: TrackedTabInfo,
+        documentId: String,
+        initialSummary: [String: Any],
+        generation: Int,
+        scope: String,
+        allowChapterScan: Bool,
+        forceChapterScan: Bool
+    ) async throws -> EnrichedCanvasResult {
+        let lang = preferences.resolvedLanguage
+        pageStatus = L10n.t("正在本地识别当前微信读书书页…", "Recognizing visible WeRead page locally…", lang)
+        let currentSnapshot = try await captureAndRecognizeVisibleCanvas(tab: tab, documentId: documentId, summary: initialSummary)
+        let currentText = currentSnapshot.paragraphs.map(\.text).joined(separator: "\n")
+        let chapterIndex = initialSummary["chapterIndex"] as? Int ?? -1
+        let chapterTitle = currentSnapshot.chapterTitle
+        let catalog = initialSummary["catalog"] as? [String] ?? []
+
+        if !currentText.isEmpty {
+            weReadChapterBuffer.record(
+                scopeID: scope,
+                url: tab.url,
+                screen: BufferedCanvasScreen(
+                    fingerprint: currentSnapshot.fingerprint,
+                    bookTitle: currentSnapshot.bookTitle,
+                    chapterTitle: chapterTitle,
+                    pageInfo: currentSnapshot.pageInfo,
+                    excerpt: currentText,
+                    capturedAt: currentSnapshot.capturedAt
+                )
+            )
+        }
+
+        let existingScan = weReadChapterBuffer.chapterScanMeta(
+            scopeID: scope,
+            url: tab.url,
+            chapterIndex: chapterIndex,
+            chapterTitle: chapterTitle
+        )
+        let layoutMode = currentSnapshot.layoutMode
+        let scrollHeight = initialSummary["scrollHeight"] as? Int ?? 0
+        let viewportHeight = initialSummary["viewportHeight"] as? Int ?? 800
+        let hasMoreContentToScan = layoutMode == "horizontal"
+            ? ((initialSummary["hasPrevPage"] as? Bool == true) || (initialSummary["hasNextPage"] as? Bool == true))
+            : (scrollHeight > viewportHeight + 60)
+
+        let shouldScanChapter = (forceChapterScan || (allowChapterScan && existingScan == nil))
+            && permissionMode.allows(operation: "scroll_page")
+            && !currentSnapshot.isAllTainted
+            && !currentSnapshot.paragraphs.isEmpty
+            && hasMoreContentToScan
+
+        if shouldScanChapter {
+            await scanCurrentWeReadChapter(
+                tab: tab,
+                documentId: documentId,
+                initialSummary: initialSummary,
+                initialSnapshot: currentSnapshot,
+                generation: generation,
+                scope: scope
+            )
+        }
+
+        let finalScanMeta = weReadChapterBuffer.chapterScanMeta(
+            scopeID: scope,
+            url: tab.url,
+            chapterIndex: chapterIndex,
+            chapterTitle: chapterTitle
+        )
+        let fullChapter = weReadChapterBuffer.fullChapterText(scopeID: scope, url: tab.url, maxChars: 24_000)
+        let screenCount = fullChapter?.screenCount ?? weReadChapterBuffer.screenCount(scopeID: scope, url: tab.url)
+        let isComplete = finalScanMeta?.isCompleteChapter ?? false
+        let chapterTruncated = (finalScanMeta?.truncated ?? false) || (fullChapter?.truncated ?? false)
+
+        var excerptParts: [String] = []
+        let headerLine = [currentSnapshot.bookTitle, chapterTitle].filter { !$0.isEmpty }.joined(separator: " - ")
+        if !headerLine.isEmpty { excerptParts.append("《\(currentSnapshot.bookTitle)》" + (chapterTitle.isEmpty ? "" : " - \(chapterTitle)")) }
+        if !currentText.isEmpty {
+            excerptParts.append("[当前可见书页（blocks 锚定此页，可用于 safari_highlight_page 原位标重点）]\n" + currentText)
+        }
+        if let full = fullChapter, full.screenCount > 1 {
+            let scopeLabel = isComplete
+                ? "本章已通读全文（共 \(full.screenCount) 屏\(chapterTruncated ? "，已达上限截断" : "")，仅供整章理解与总结）"
+                : "本章已累计读取内容（共 \(full.screenCount) 屏）"
+            excerptParts.append("[\(scopeLabel)]\n" + full.text)
+        }
+        if !catalog.isEmpty {
+            let tocPreview = catalog.prefix(40).enumerated().map { idx, title in
+                idx == chapterIndex ? "▶ \(title)" : title
+            }.joined(separator: " / ")
+            excerptParts.append("[全书目录参考]\n" + tocPreview)
+        }
+        let previousScreens = (finalScanMeta != nil)
+            ? []
+            : weReadChapterBuffer.previousScreens(scopeID: scope, url: tab.url, excludingFingerprint: currentSnapshot.fingerprint, maxTotalChars: 6_000)
+
+        return EnrichedCanvasResult(
+            snapshot: currentSnapshot,
+            excerpt: excerptParts.joined(separator: "\n\n"),
+            chapterScreenCount: screenCount,
+            isCompleteChapter: isComplete,
+            chapterTruncated: chapterTruncated,
+            previousScreens: previousScreens
+        )
+    }
+
+    private func scanCurrentWeReadChapter(
+        tab: TrackedTabInfo,
+        documentId: String,
+        initialSummary: [String: Any],
+        initialSnapshot: CanvasOCRSnapshot,
+        generation: Int,
+        scope: String
+    ) async {
+        guard !isScanningCanvasChapter else { return }
+        isScanningCanvasChapter = true
+        defer { isScanningCanvasChapter = false }
+
+        let lang = preferences.resolvedLanguage
+        let maxSpreads = 20
+        let maxBackwardSteps = 10
+        let deadline = Date().addingTimeInterval(16.0)
+        let startFP = initialSnapshot.fingerprint
+        let startChapterIndex = initialSummary["chapterIndex"] as? Int ?? -1
+        let startChapterTitle = initialSnapshot.chapterTitle
+        let catalog = initialSummary["catalog"] as? [String] ?? []
+        let layoutMode = initialSnapshot.layoutMode
+
+        func canContinue() -> Bool {
+            !Task.isCancelled && !operationsPaused && generation == operationGeneration && workspace.scopeID == scope && Date() < deadline
+        }
+
+        func isSameChapter(_ summary: [String: Any]) -> Bool {
+            let idx = summary["chapterIndex"] as? Int ?? -1
+            if startChapterIndex >= 0 && idx >= 0 {
+                return idx == startChapterIndex
+            }
+            let title = (summary["chapterTitle"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !startChapterTitle.isEmpty && !title.isEmpty {
+                return title == startChapterTitle
+            }
+            return true
+        }
+
+        struct PendingSpreadOCR {
+            let summary: [String: Any]
+            let surfaces: [CapturedCanvasSurface]
+            let task: Task<[CanvasOCRParagraph], Never>
+            let cachedSnapshot: CanvasOCRSnapshot?
+        }
+
+        func startSpreadOCR(summary: [String: Any]) async -> PendingSpreadOCR? {
+            let fp = summary["fingerprint"] as? String ?? ""
+            if !fp.isEmpty, let cached = canvasOCRCache.get(url: tab.url, documentId: documentId, fingerprint: fp) {
+                return PendingSpreadOCR(summary: summary, surfaces: [], task: Task { cached.paragraphs }, cachedSnapshot: cached)
+            }
+            guard let capture = try? await bridge.pageOperation(tab: tab, request: [
+                "operation": "canvas_capture",
+                "url": tab.url,
+                "documentId": documentId,
+                "maxEdge": 1500
+            ]) else { return nil }
+            let capSummary = capture["canvasReader"] as? [String: Any] ?? summary
+            let parsed = CanvasVisionOCR.parseCapturedSurfaces(from: capture["surfaces"] as? [[String: Any]] ?? [])
+            let task = Task<[CanvasOCRParagraph], Never> {
+                await CanvasVisionOCR.recognize(surfaces: parsed)
+            }
+            return PendingSpreadOCR(summary: capSummary, surfaces: parsed, task: task, cachedSnapshot: nil)
+        }
+
+        func resolvePending(_ item: PendingSpreadOCR) async -> BufferedCanvasScreen? {
+            if let cached = item.cachedSnapshot {
+                let txt = cached.paragraphs.map(\.text).joined(separator: "\n")
+                guard !txt.isEmpty else { return nil }
+                return BufferedCanvasScreen(
+                    fingerprint: cached.fingerprint,
+                    bookTitle: cached.bookTitle,
+                    chapterTitle: cached.chapterTitle,
+                    pageInfo: cached.pageInfo,
+                    excerpt: txt,
+                    capturedAt: cached.capturedAt
+                )
+            }
+            let paragraphs = await item.task.value
+            let fp = (item.summary["fingerprint"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString
+            let snap = CanvasOCRSnapshot(
+                url: tab.url,
+                documentId: documentId,
+                fingerprint: fp,
+                bookTitle: item.summary["bookTitle"] as? String ?? initialSnapshot.bookTitle,
+                chapterTitle: item.summary["chapterTitle"] as? String ?? startChapterTitle,
+                pageInfo: item.summary["pageInfo"] as? String ?? "",
+                layoutMode: item.summary["layoutMode"] as? String ?? layoutMode,
+                paragraphs: paragraphs,
+                totalSurfaceCount: item.surfaces.count,
+                taintedSurfaceCount: item.surfaces.filter(\.tainted).count,
+                capturedAt: Date()
+            )
+            canvasOCRCache.put(snap)
+            let txt = paragraphs.map(\.text).joined(separator: "\n")
+            guard !txt.isEmpty else { return nil }
+            return BufferedCanvasScreen(
+                fingerprint: snap.fingerprint,
+                bookTitle: snap.bookTitle,
+                chapterTitle: snap.chapterTitle,
+                pageInfo: snap.pageInfo,
+                excerpt: txt,
+                capturedAt: snap.capturedAt
+            )
+        }
+
+        let startScreen = BufferedCanvasScreen(
+            fingerprint: initialSnapshot.fingerprint,
+            bookTitle: initialSnapshot.bookTitle,
+            chapterTitle: initialSnapshot.chapterTitle,
+            pageInfo: initialSnapshot.pageInfo,
+            excerpt: initialSnapshot.paragraphs.map(\.text).joined(separator: "\n"),
+            capturedAt: initialSnapshot.capturedAt
+        )
+
+        if layoutMode == "vertical" {
+            let origY = initialSummary["scrollY"] as? Int ?? 0
+            let vh = max(300, initialSummary["viewportHeight"] as? Int ?? 800)
+            let sh = max(vh, initialSummary["scrollHeight"] as? Int ?? vh)
+            let stepPx = max(240, Int(Double(vh) * 0.88))
+            var targets: [Int] = []
+            var y = 0
+            while targets.count < maxSpreads {
+                targets.append(y)
+                if y + vh >= sh - 20 { break }
+                y = min(max(0, sh - vh), y + stepPx)
+                if targets.last == y { break }
+            }
+            var pending: [PendingSpreadOCR] = []
+            var reachedEnd = true
+            for (i, ty) in targets.enumerated() {
+                guard canContinue() else { reachedEnd = false; break }
+                pageStatus = L10n.t("正在通读本章（第 \(i + 1)/\(targets.count) 屏）…", "Scanning chapter (screen \(i + 1)/\(targets.count))…", lang)
+                _ = try? await bridge.pageOperation(tab: tab, request: [
+                    "operation": "canvas_chapter_step",
+                    "url": tab.url,
+                    "documentId": documentId,
+                    "action": "scroll_to",
+                    "y": ty
+                ])
+                try? await Task.sleep(for: .milliseconds(90))
+                guard canContinue() else { reachedEnd = false; break }
+                if let status = try? await bridge.pageOperation(tab: tab, request: [
+                    "operation": "canvas_chapter_step",
+                    "url": tab.url,
+                    "documentId": documentId,
+                    "action": "status"
+                ]), let cr = status["canvasReader"] as? [String: Any] {
+                    if let job = await startSpreadOCR(summary: cr) {
+                        pending.append(job)
+                    }
+                }
+            }
+            // Always restore user's exact vertical scroll position.
+            _ = try? await bridge.pageOperation(tab: tab, request: [
+                "operation": "canvas_chapter_step",
+                "url": tab.url,
+                "documentId": documentId,
+                "action": "scroll_to",
+                "y": origY
+            ])
+            var ordered: [BufferedCanvasScreen] = []
+            for job in pending {
+                if let screen = await resolvePending(job) { ordered.append(screen) }
+            }
+            if ordered.isEmpty { ordered = [startScreen] }
+            let truncated = !reachedEnd || (targets.count >= maxSpreads && (targets.last ?? 0) + vh < sh - 20)
+            weReadChapterBuffer.storeChapterScan(
+                scopeID: scope,
+                url: tab.url,
+                chapterIndex: startChapterIndex,
+                chapterTitle: startChapterTitle,
+                bookTitle: initialSnapshot.bookTitle,
+                catalog: catalog,
+                orderedScreens: ordered,
+                isCompleteChapter: !truncated,
+                truncated: truncated
+            )
+            return
+        }
+
+        // Horizontal dual-page mode: wait for canvas pixel fingerprint change after clicking prev/next.
+        func waitForFlip(from prevFP: String, allowWhenCancelled: Bool = false) async -> [String: Any]? {
+            for _ in 0..<14 {
+                try? await Task.sleep(for: .milliseconds(65))
+                if !allowWhenCancelled && Task.isCancelled { return nil }
+                guard !operationsPaused else { return nil }
+                guard let st = try? await bridge.pageOperation(tab: tab, request: [
+                    "operation": "canvas_chapter_step",
+                    "url": tab.url,
+                    "documentId": documentId,
+                    "action": "status"
+                ]), let cr = st["canvasReader"] as? [String: Any] else { return nil }
+                let fp = cr["fingerprint"] as? String ?? ""
+                if !fp.isEmpty && fp != prevFP {
+                    try? await Task.sleep(for: .milliseconds(75))
+                    if let settled = try? await bridge.pageOperation(tab: tab, request: [
+                        "operation": "canvas_chapter_step",
+                        "url": tab.url,
+                        "documentId": documentId,
+                        "action": "status"
+                    ]), let settledCR = settled["canvasReader"] as? [String: Any] {
+                        return settledCR
+                    }
+                    return cr
+                }
+            }
+            return nil
+        }
+
+        var backwardPending: [PendingSpreadOCR] = []
+        var forwardPending: [PendingSpreadOCR] = []
+        var stepsBack = 0
+        var stepsForward = 0
+        var reachedStartBoundary = false
+        var reachedEndBoundary = false
+        var curFP = startFP
+
+        // Phase A: Walk backward to start of current chapter (if user started mid-chapter).
+        while canContinue() && stepsBack < maxBackwardSteps {
+            guard let res = try? await bridge.pageOperation(tab: tab, request: [
+                "operation": "canvas_chapter_step",
+                "url": tab.url,
+                "documentId": documentId,
+                "action": "prev"
+            ]), res["stepped"] as? Bool == true else {
+                reachedStartBoundary = true
+                break
+            }
+            guard let nextCR = await waitForFlip(from: curFP) else {
+                reachedStartBoundary = true
+                break
+            }
+            let nextFP = nextCR["fingerprint"] as? String ?? ""
+            if nextFP.isEmpty || nextFP == curFP {
+                reachedStartBoundary = true
+                break
+            }
+            if !isSameChapter(nextCR) {
+                // Crossed into previous chapter -> step forward once to re-enter our chapter.
+                _ = try? await bridge.pageOperation(tab: tab, request: [
+                    "operation": "canvas_chapter_step",
+                    "url": tab.url,
+                    "documentId": documentId,
+                    "action": "next"
+                ])
+                _ = await waitForFlip(from: nextFP)
+                reachedStartBoundary = true
+                break
+            }
+            stepsBack += 1
+            curFP = nextFP
+            pageStatus = L10n.t("正在通读本章（已扫读 \(1 + stepsBack) 屏）…", "Scanning chapter (\(1 + stepsBack) screens)…", lang)
+            if let job = await startSpreadOCR(summary: nextCR) {
+                backwardPending.append(job)
+            }
+        }
+
+        // Return to user's starting spread before walking forward.
+        if stepsBack > 0 {
+            for _ in 0..<stepsBack {
+                guard !operationsPaused else { break }
+                guard let res = try? await bridge.pageOperation(tab: tab, request: [
+                    "operation": "canvas_chapter_step",
+                    "url": tab.url,
+                    "documentId": documentId,
+                    "action": "next"
+                ]), res["stepped"] as? Bool == true else { break }
+                if let settled = await waitForFlip(from: curFP, allowWhenCancelled: true) {
+                    curFP = settled["fingerprint"] as? String ?? curFP
+                    if curFP == startFP { break }
+                }
+            }
+        }
+
+        // Phase B: Walk forward to end of current chapter.
+        let forwardBudget = max(1, maxSpreads - 1 - stepsBack)
+        while canContinue() && stepsForward < forwardBudget {
+            guard let res = try? await bridge.pageOperation(tab: tab, request: [
+                "operation": "canvas_chapter_step",
+                "url": tab.url,
+                "documentId": documentId,
+                "action": "next"
+            ]), res["stepped"] as? Bool == true else {
+                reachedEndBoundary = true
+                break
+            }
+            guard let nextCR = await waitForFlip(from: curFP) else {
+                reachedEndBoundary = true
+                break
+            }
+            let nextFP = nextCR["fingerprint"] as? String ?? ""
+            if nextFP.isEmpty || nextFP == curFP {
+                reachedEndBoundary = true
+                break
+            }
+            if !isSameChapter(nextCR) {
+                // Crossed into next chapter -> step backward once to re-enter our chapter.
+                _ = try? await bridge.pageOperation(tab: tab, request: [
+                    "operation": "canvas_chapter_step",
+                    "url": tab.url,
+                    "documentId": documentId,
+                    "action": "prev"
+                ])
+                if let backCR = await waitForFlip(from: nextFP) {
+                    curFP = backCR["fingerprint"] as? String ?? curFP
+                }
+                reachedEndBoundary = true
+                break
+            }
+            stepsForward += 1
+            curFP = nextFP
+            pageStatus = L10n.t("正在通读本章（已扫读 \(1 + stepsBack + stepsForward) 屏）…", "Scanning chapter (\(1 + stepsBack + stepsForward) screens)…", lang)
+            if let job = await startSpreadOCR(summary: nextCR) {
+                forwardPending.append(job)
+            }
+        }
+
+        // Phase C: Restore user's exact starting spread (even if user cancelled mid-scan).
+        if stepsForward > 0 && !operationsPaused {
+            pageStatus = L10n.t("本章扫读完成，正在回到原书页…", "Chapter scanned; returning to your page…", lang)
+            for _ in 0..<stepsForward {
+                guard !operationsPaused else { break }
+                if curFP == startFP { break }
+                guard let res = try? await bridge.pageOperation(tab: tab, request: [
+                    "operation": "canvas_chapter_step",
+                    "url": tab.url,
+                    "documentId": documentId,
+                    "action": "prev"
+                ]), res["stepped"] as? Bool == true else { break }
+                if let settled = await waitForFlip(from: curFP, allowWhenCancelled: true) {
+                    curFP = settled["fingerprint"] as? String ?? curFP
+                    if curFP == startFP { break }
+                }
+            }
+        }
+
+        // Assemble chronologically ordered screens: backward (reversed) -> start -> forward.
+        var orderedScreens: [BufferedCanvasScreen] = []
+        for job in backwardPending.reversed() {
+            if let screen = await resolvePending(job) { orderedScreens.append(screen) }
+        }
+        orderedScreens.append(startScreen)
+        for job in forwardPending {
+            if let screen = await resolvePending(job) { orderedScreens.append(screen) }
+        }
+
+        let isComplete = reachedStartBoundary && reachedEndBoundary
+        let truncated = !isComplete
+        weReadChapterBuffer.storeChapterScan(
+            scopeID: scope,
+            url: tab.url,
+            chapterIndex: startChapterIndex,
+            chapterTitle: startChapterTitle,
+            bookTitle: initialSnapshot.bookTitle,
+            catalog: catalog,
+            orderedScreens: orderedScreens,
+            isCompleteChapter: isComplete,
+            truncated: truncated
+        )
     }
 
     func contextForPrompt(existing: [SafariContextAttachment]) async -> (attachments: [SafariContextAttachment], awareness: String?) {
@@ -811,9 +1449,10 @@ final class SafariTabMonitor: ObservableObject {
            !existing.contains(where: { if case .pageContent(let p) = $0 { return p.tabId == tab.id }; return false }) {
             do {
                 var page = try await inspectTab(tabId: tab.id)
-                // Keep the first prompt bounded; tools can inspect the remaining blocks.
-                page["blocks"] = Array((page["blocks"] as? [[String: Any]] ?? []).prefix(35))
-                page["excerpt"] = String((page["excerpt"] as? String ?? "").prefix(12_000))
+                // Keep the first prompt bounded; allow larger excerpt for full-chapter Canvas e-book scans.
+                let isCanvasBook = page["canvasReader"] is [String: Any]
+                page["blocks"] = Array((page["blocks"] as? [[String: Any]] ?? []).prefix(isCanvasBook ? 60 : 35))
+                page["excerpt"] = String((page["excerpt"] as? String ?? "").prefix(isCanvasBook ? 28_000 : 12_000))
                 page["links"] = Array((page["links"] as? [[String: Any]] ?? []).prefix(20))
                 let bytes = try JSONSerialization.data(withJSONObject: page, options: [.sortedKeys])
                 let value = String(decoding: bytes, as: UTF8.self)
@@ -903,7 +1542,19 @@ final class SafariTabMonitor: ObservableObject {
                       let tab = registry.tab(id: citation.tabId), tab.url == citation.url else {
                     throw SafariContextError.executionFailed("引用已失效或标签位置已变化，请重新读取")
                 }
-                let data = try await bridge.pageOperation(tab: tab, request: ["operation": "locate", "documentId": citation.documentId, "url": citation.url, "elementId": citation.elementId, "quote": citation.quote])
+                var locateReq: [String: Any] = [
+                    "operation": "locate",
+                    "documentId": citation.documentId,
+                    "url": citation.url,
+                    "elementId": citation.elementId,
+                    "quote": citation.quote
+                ]
+                if let geom = canvasCitations[id] {
+                    locateReq["surfaceId"] = geom.surfaceId
+                    locateReq["rects"] = geom.rects.map { $0.toDictionary() }
+                    locateReq["canvasFingerprint"] = geom.fingerprint
+                }
+                let data = try await bridge.pageOperation(tab: tab, request: locateReq)
                 try await bridge.focusTab(windowId: tab.windowId, tabIndex: tab.tabIndex, expectedURL: tab.url)
                 pageStatus = L10n.t("已定位原文段落", "Located source passage", lang)
                 return ["ok": true, "data": data]
@@ -976,6 +1627,61 @@ final class SafariTabMonitor: ObservableObject {
                 throw SafariContextError.executionFailed("请提供 1 到 6 条有效高亮条目")
             }
             let validKinds: Set<String> = ["key", "caution", "concept", "takeaway"]
+            let inspectedCanvasReader = inspected?["canvasReader"] as? [String: Any]
+            let canvasFP = (inspectedCanvasReader?["fingerprint"] as? String) ?? ""
+            let ocrSnapshot: CanvasOCRSnapshot? = {
+                guard matchesInspected, inspectedCanvasReader != nil else { return nil }
+                if !canvasFP.isEmpty, let exact = canvasOCRCache.get(url: tab.url, documentId: documentId, fingerprint: canvasFP) {
+                    return exact
+                }
+                return canvasOCRCache.latest(forURL: tab.url, documentId: documentId)
+            }()
+
+            if let ocrSnapshot {
+                let paragraphByID = Dictionary(uniqueKeysWithValues: ocrSnapshot.paragraphs.map { ($0.elementId, $0) })
+                var validatedCanvas: [[String: Any]] = []
+                for row in rawItems {
+                    guard let eid = row["elementId"] as? String,
+                          let paragraph = paragraphByID[eid],
+                          let quote = row["quote"] as? String, quote.count >= 4, quote.count <= 240,
+                          let note = row["note"] as? String, !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, note.count <= 140 else {
+                        throw SafariContextError.executionFailed("高亮条目缺少有效 elementId、原文片段或提示语")
+                    }
+                    let kind = (row["kind"] as? String).flatMap { validKinds.contains($0) ? $0 : nil } ?? "key"
+                    guard let rects = CanvasOCRLayout.matchQuoteRects(in: paragraph, quote: quote), !rects.isEmpty else {
+                        continue
+                    }
+                    validatedCanvas.append([
+                        "elementId": eid,
+                        "surfaceId": paragraph.surfaceId,
+                        "rects": rects.map { $0.toDictionary() },
+                        "canvasSize": ["width": paragraph.canvasWidth, "height": paragraph.canvasHeight],
+                        "quote": quote,
+                        "note": note,
+                        "kind": kind
+                    ])
+                }
+                guard !validatedCanvas.isEmpty else {
+                    pageStatus = L10n.t("原文未匹配，未添加高亮", "No passage match; highlights not added", lang)
+                    return ["ok": true, "data": ["applied": 0, "skipped": rawItems.count, "ids": [], "url": tab.url, "documentId": documentId]]
+                }
+                let data = try await bridge.pageOperation(tab: tab, request: [
+                    "operation": "highlights_set",
+                    "url": tab.url,
+                    "documentId": documentId,
+                    "canvasFingerprint": ocrSnapshot.fingerprint,
+                    "items": validatedCanvas,
+                    "siteLabel": L10n.t("微信读书", "WeRead", lang),
+                    "lang": lang.rawValue
+                ])
+                let count = data["applied"] as? Int ?? 0
+                companion.recordExternalHighlightsCount(count, tabID: tab.id)
+                pageStatus = count > 0
+                    ? L10n.t("已在微信读书书页标出 \(count) 处重点", "Highlighted \(count) passages on WeRead page", lang)
+                    : L10n.t("原文未匹配，未添加高亮", "No passage match; highlights not added", lang)
+                return ["ok": true, "data": data]
+            }
+
             var validated: [[String: String]] = []
             for row in rawItems {
                 guard let eid = row["elementId"] as? String, allowedIds.contains(eid),

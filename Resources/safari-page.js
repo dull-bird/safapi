@@ -19,9 +19,12 @@
   let state = window[key];
   if (!state || state.document !== document || state.schemaVersion !== 4) {
     state?.captions?.controller?.abort(); state?.reading?.observer?.disconnect(); state?.timeline?.dispose(); state?.highlights?.dispose(); state?.danmaku?.dispose(); state?.selectionAssist?.dispose();
-    state = {schemaVersion:4, document, documentId: crypto.randomUUID(), nodes: new Map(), ids: new WeakMap(), sequence: 0};
+    state = {schemaVersion:4, document, documentId: crypto.randomUUID(), nodes: new Map(), ids: new WeakMap(), sequence: 0, canvasSurfaces: new Map(), canvasIds: new WeakMap(), canvasSeq: 0};
     Object.defineProperty(window, key, {value: state, configurable: true});
   }
+  if (!state.canvasSurfaces) state.canvasSurfaces = new Map();
+  if (!state.canvasIds) state.canvasIds = new WeakMap();
+  if (typeof state.canvasSeq !== 'number') state.canvasSeq = 0;
   if (request.lang === 'en' || request.lang === 'zh') state.lang = request.lang;
   const pageIsEn = (request.lang || state.lang) === 'en';
   const SITE_ADAPTERS = [];
@@ -1125,6 +1128,295 @@
     }
     return JSON.stringify({found: false, url: location.href, documentId: state.documentId});
   }
+  const isWeReadReaderPage = () => {
+    const host = location.hostname.toLowerCase();
+    return hostMatches(host, 'weread.qq.com') && /^\/web\/reader\//.test(location.pathname);
+  };
+  const resolveOpaqueBackground = el => {
+    let cur = el;
+    while (cur && cur.nodeType === 1) {
+      try {
+        const bg = getComputedStyle(cur).backgroundColor;
+        if (bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)') return bg;
+      } catch {}
+      cur = cur.parentElement;
+    }
+    return 'rgb(255, 255, 255)';
+  };
+  const weReadCanvasId = canvas => {
+    if (!state.canvasIds.has(canvas)) {
+      const cid = 'canvas_' + (state.canvasSeq++);
+      state.canvasIds.set(canvas, cid);
+      state.canvasSurfaces.set(cid, canvas);
+    }
+    const existing = state.canvasIds.get(canvas);
+    state.canvasSurfaces.set(existing, canvas);
+    return existing;
+  };
+  const findWeReadReadingCanvases = () => {
+    for (const [cid, node] of state.canvasSurfaces) {
+      if (!node || !node.isConnected) state.canvasSurfaces.delete(cid);
+    }
+    const vw = window.innerWidth || document.documentElement?.clientWidth || 1280;
+    const vh = window.innerHeight || document.documentElement?.clientHeight || 800;
+    const raw = [...document.querySelectorAll('.wr_canvasContainer canvas, .readerChapterContent canvas')];
+    const seen = new Set();
+    const candidates = [];
+    for (const c of raw) {
+      if (seen.has(c) || c.closest('[data-safapi-overlay]') || !visible(c)) continue;
+      seen.add(c);
+      if ((c.width || 0) < 80 || (c.height || 0) < 80) continue;
+      const r = typeof c.getBoundingClientRect === 'function' ? c.getBoundingClientRect() : {left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0};
+      if (r.width < 80 || r.height < 80) continue;
+      const visLeft = Math.max(0, r.left);
+      const visTop = Math.max(0, r.top);
+      const visRight = Math.min(vw, r.right);
+      const visBottom = Math.min(vh, r.bottom);
+      const visW = visRight - visLeft;
+      const visH = visBottom - visTop;
+      if (visW < 40 || visH < 40) continue;
+      candidates.push({
+        canvas: c,
+        surfaceId: weReadCanvasId(c),
+        rect: {left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height},
+        clipInCanvas: {
+          left: Math.max(0, visLeft - r.left),
+          top: Math.max(0, visTop - r.top),
+          width: Math.min(r.width, visW),
+          height: Math.min(r.height, visH),
+        },
+        viewportRect: {left: visLeft, top: visTop, width: visW, height: visH},
+      });
+    }
+    candidates.sort((a, b) => {
+      const vOverlap = Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top);
+      const minH = Math.min(a.rect.height, b.rect.height);
+      if (minH > 0 && vOverlap > minH * 0.45 && Math.abs(a.rect.left - b.rect.left) > 10) {
+        return a.rect.left - b.rect.left;
+      }
+      if (Math.abs(a.rect.top - b.rect.top) > 10) return a.rect.top - b.rect.top;
+      return a.rect.left - b.rect.left;
+    });
+    return candidates.slice(0, 4);
+  };
+  const readWeReadCatalog = () => {
+    const items = [...document.querySelectorAll('.readerCatalog_list_item')];
+    const activeIndex = items.findIndex(el => /selected|active|current/i.test(String(el.className || '')));
+    const catalog = items.slice(0, 80).map(el => text(el).replace(/\s+/g, ' ').trim()).filter(Boolean);
+    const activeTitle = activeIndex >= 0 ? text(items[activeIndex]).replace(/\s+/g, ' ').trim() : '';
+    return {chapterIndex: activeIndex, activeTitle, catalog};
+  };
+  const findWeReadPagerButtons = () => {
+    const isEnabledBtn = el => !!(el && visible(el) && !el.disabled && !/disabled/i.test(String(el.className || '')) && el.getAttribute('aria-disabled') !== 'true');
+    const nextBtn = document.querySelector('.renderTarget_pager_button_right');
+    const prevBtn = document.querySelector('.renderTarget_pager_button:not(.renderTarget_pager_button_right)');
+    return {
+      prevBtn: isEnabledBtn(prevBtn) ? prevBtn : null,
+      nextBtn: isEnabledBtn(nextBtn) ? nextBtn : null,
+    };
+  };
+  const findWeReadVerticalScrollContainer = () => {
+    const docEl = document.scrollingElement || document.documentElement || document.body;
+    const winVh = window.innerHeight || document.documentElement?.clientHeight || 800;
+    const winSh = Math.max(docEl?.scrollHeight || 0, document.body?.scrollHeight || 0);
+    if (winSh > winVh + 40) return null;
+    for (const sel of ['.readerChapterContent_container', '.app_content', '.readerChapterContent']) {
+      const el = document.querySelector(sel);
+      if (el && visible(el) && (el.scrollHeight || 0) > (el.clientHeight || 0) + 40) return el;
+    }
+    return null;
+  };
+  const computeCanvasFingerprint = (entries) => {
+    const list = Array.isArray(entries) ? entries : findWeReadReadingCanvases();
+    if (!list.length) return {fingerprint: '', taintedCount: 0};
+    let h = 2166136261;
+    let taintedCount = 0;
+    const mix = n => { h = Math.imul(h ^ (n & 0xff), 16777619) >>> 0; };
+    const mixStr = s => { for (let i = 0; i < s.length; i++) mix(s.charCodeAt(i)); };
+    for (const item of list) {
+      const c = item.canvas;
+      mixStr(item.surfaceId + ':' + Math.round(item.rect.width) + 'x' + Math.round(item.rect.height) + '@' + Math.round(item.clipInCanvas.top) + ',' + Math.round(item.clipInCanvas.height));
+      const testFp = c.getAttribute?.('data-safapi-test-fp');
+      if (typeof testFp === 'string' && testFp.length) {
+        if (testFp === 'TAINTED') { taintedCount++; continue; }
+        mixStr('|' + testFp);
+        continue;
+      }
+      try {
+        const off = document.createElement('canvas');
+        off.width = 16; off.height = 16;
+        const octx = off.getContext?.('2d');
+        if (!octx) continue;
+        octx.fillStyle = resolveOpaqueBackground(c);
+        octx.fillRect(0, 0, 16, 16);
+        const sx = (item.clipInCanvas.left / item.rect.width) * c.width;
+        const sy = (item.clipInCanvas.top / item.rect.height) * c.height;
+        const sw = Math.max(1, (item.clipInCanvas.width / item.rect.width) * c.width);
+        const sh = Math.max(1, (item.clipInCanvas.height / item.rect.height) * c.height);
+        octx.drawImage(c, sx, sy, sw, sh, 0, 0, 16, 16);
+        const data = octx.getImageData(0, 0, 16, 16).data;
+        for (let i = 0; i < data.length; i += 4) {
+          const lum = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
+          mix(lum);
+        }
+      } catch {
+        taintedCount++;
+      }
+    }
+    return {fingerprint: 'wr_' + h.toString(16).padStart(8, '0') + '_' + list.length, taintedCount};
+  };
+  const getCanvasReaderSummary = (precomputedEntries) => {
+    if (!isWeReadReaderPage()) return null;
+    const entries = Array.isArray(precomputedEntries) ? precomputedEntries : findWeReadReadingCanvases();
+    if (!entries.length) return null;
+    const cat = readWeReadCatalog();
+    const bookTitle = (text(document.querySelector('.readerTopBar_title_link')) || document.title || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+    const chapterTitle = (
+      text(document.querySelector('.renderTargetPageInfo_header_chapterTitle'))
+      || text(document.querySelector('.readerTopBar_title_chapter'))
+      || cat.activeTitle
+      || ''
+    ).replace(/\s+/g, ' ').trim().slice(0, 200);
+    const pageInfo = [...document.querySelectorAll('.renderTargetPageInfo')]
+      .map(el => text(el).replace(/\s+/g, ' ').trim()).filter(Boolean).join(' / ').slice(0, 80);
+    const layoutMode = document.querySelector('.wr_horizontalReader') ? 'horizontal' : 'vertical';
+    const {prevBtn, nextBtn} = findWeReadPagerButtons();
+    const fpInfo = computeCanvasFingerprint(entries);
+    const vContainer = layoutMode === 'vertical' ? findWeReadVerticalScrollContainer() : null;
+    const docEl = document.scrollingElement || document.documentElement || document.body;
+    const winVh = window.innerHeight || document.documentElement?.clientHeight || 800;
+    const winSh = Math.max(docEl?.scrollHeight || 0, document.body?.scrollHeight || 0);
+    const scrollY = Math.round(vContainer ? (vContainer.scrollTop || 0) : (window.scrollY ?? docEl?.scrollTop ?? 0));
+    const viewportHeight = Math.round(vContainer ? (vContainer.clientHeight || winVh) : winVh);
+    const scrollHeight = Math.round(vContainer ? (vContainer.scrollHeight || viewportHeight) : Math.max(winSh, viewportHeight));
+    return {
+      site: 'weread',
+      bookTitle,
+      chapterTitle,
+      chapterIndex: cat.chapterIndex,
+      catalog: cat.catalog,
+      pageInfo,
+      layoutMode,
+      fingerprint: fpInfo.fingerprint,
+      tainted: fpInfo.taintedCount >= entries.length,
+      taintedCount: fpInfo.taintedCount,
+      surfaceCount: entries.length,
+      hasPrevPage: !!prevBtn,
+      hasNextPage: !!nextBtn,
+      scrollY,
+      viewportHeight,
+      scrollHeight,
+      surfaces: entries.map((e, idx) => ({
+        surfaceId: e.surfaceId,
+        index: idx,
+        canvasWidth: Math.round(e.rect.width * 10) / 10,
+        canvasHeight: Math.round(e.rect.height * 10) / 10,
+        clipInCanvas: {
+          left: Math.round(e.clipInCanvas.left * 10) / 10,
+          top: Math.round(e.clipInCanvas.top * 10) / 10,
+          width: Math.round(e.clipInCanvas.width * 10) / 10,
+          height: Math.round(e.clipInCanvas.height * 10) / 10,
+        },
+        viewportRect: {
+          left: Math.round(e.viewportRect.left * 10) / 10,
+          top: Math.round(e.viewportRect.top * 10) / 10,
+          width: Math.round(e.viewportRect.width * 10) / 10,
+          height: Math.round(e.viewportRect.height * 10) / 10,
+        },
+      })),
+    };
+  };
+  if (request.operation === 'canvas_capture') {
+    if (request.url && request.url !== location.href) throw new Error('页面已变化，请重新读取');
+    if (request.documentId && request.documentId !== state.documentId) throw new Error('页面文档已刷新，请重新读取');
+    const entries = findWeReadReadingCanvases();
+    const summary = getCanvasReaderSummary(entries);
+    if (!summary) {
+      return JSON.stringify({url: location.href, documentId: state.documentId, canvasReader: null, surfaces: []});
+    }
+    const maxEdge = Math.min(2000, Math.max(800, Number(request.maxEdge) || 1560));
+    const surfaces = entries.map((e, idx) => {
+      const c = e.canvas;
+      const base = {
+        surfaceId: e.surfaceId,
+        index: idx,
+        canvasWidth: Math.round(e.rect.width * 10) / 10,
+        canvasHeight: Math.round(e.rect.height * 10) / 10,
+        clipInCanvas: {
+          left: Math.round(e.clipInCanvas.left * 10) / 10,
+          top: Math.round(e.clipInCanvas.top * 10) / 10,
+          width: Math.round(e.clipInCanvas.width * 10) / 10,
+          height: Math.round(e.clipInCanvas.height * 10) / 10,
+        },
+        viewportRect: {
+          left: Math.round(e.viewportRect.left * 10) / 10,
+          top: Math.round(e.viewportRect.top * 10) / 10,
+          width: Math.round(e.viewportRect.width * 10) / 10,
+          height: Math.round(e.viewportRect.height * 10) / 10,
+        },
+      };
+      const testImg = c.getAttribute?.('data-safapi-test-image');
+      if (typeof testImg === 'string' && testImg.length) {
+        if (testImg === 'TAINTED') return {...base, tainted: true, dataURL: null};
+        return {...base, tainted: false, dataURL: testImg};
+      }
+      try {
+        const sx = (e.clipInCanvas.left / e.rect.width) * c.width;
+        const sy = (e.clipInCanvas.top / e.rect.height) * c.height;
+        const sw = Math.max(1, (e.clipInCanvas.width / e.rect.width) * c.width);
+        const sh = Math.max(1, (e.clipInCanvas.height / e.rect.height) * c.height);
+        const scale = Math.min(1, maxEdge / Math.max(sw, sh));
+        const dw = Math.max(1, Math.round(sw * scale));
+        const dh = Math.max(1, Math.round(sh * scale));
+        const out = document.createElement('canvas');
+        out.width = dw; out.height = dh;
+        const octx = out.getContext?.('2d');
+        if (!octx) return {...base, tainted: true, dataURL: null};
+        octx.fillStyle = resolveOpaqueBackground(c);
+        octx.fillRect(0, 0, dw, dh);
+        octx.drawImage(c, sx, sy, sw, sh, 0, 0, dw, dh);
+        const dataURL = out.toDataURL('image/jpeg', 0.86);
+        if (typeof dataURL !== 'string' || !dataURL.startsWith('data:image/')) {
+          return {...base, tainted: true, dataURL: null};
+        }
+        return {...base, tainted: false, dataURL};
+      } catch {
+        return {...base, tainted: true, dataURL: null};
+      }
+    });
+    const taintedNow = surfaces.filter(s => s.tainted).length;
+    summary.taintedCount = taintedNow;
+    summary.tainted = surfaces.length > 0 && taintedNow >= surfaces.length;
+    return JSON.stringify({url: location.href, documentId: state.documentId, canvasReader: summary, surfaces});
+  }
+  if (request.operation === 'canvas_chapter_step') {
+    if (request.url !== location.href || request.documentId !== state.documentId) throw new Error('页面已变化，停止章节扫描');
+    if (!isWeReadReaderPage()) throw new Error('当前页面不是微信读书阅读页');
+    const act = String(request.action || 'status');
+    if (act === 'status') {
+      return JSON.stringify({stepped: false, url: location.href, documentId: state.documentId, canvasReader: getCanvasReaderSummary()});
+    }
+    if (act === 'next' || act === 'prev') {
+      const {prevBtn, nextBtn} = findWeReadPagerButtons();
+      const btn = act === 'next' ? nextBtn : prevBtn;
+      if (!btn) {
+        return JSON.stringify({stepped: false, reason: 'no_button', url: location.href, documentId: state.documentId, canvasReader: getCanvasReaderSummary()});
+      }
+      btn.click();
+      return JSON.stringify({stepped: true, action: act, url: location.href, documentId: state.documentId, canvasReader: getCanvasReaderSummary()});
+    }
+    if (act === 'scroll_to') {
+      const targetY = Math.max(0, Number(request.y) || 0);
+      const vContainer = findWeReadVerticalScrollContainer();
+      if (vContainer) {
+        vContainer.scrollTop = Math.min(vContainer.scrollHeight || targetY, targetY);
+      } else {
+        window.scrollTo({top: targetY, behavior: 'instant'});
+      }
+      return JSON.stringify({stepped: true, action: act, url: location.href, documentId: state.documentId, canvasReader: getCanvasReaderSummary()});
+    }
+    throw new Error('不支持的章节翻页动作');
+  }
   if (['prepare_reading','reading_status','reading_cancel'].includes(request.operation)) {
     if (request.operation==='reading_cancel') {
       state.reading?.observer?.disconnect(); state.reading=null; state.timeline?.dispose(); state.timeline=null; state.highlights?.dispose(); state.highlights=null; state.danmaku?.dispose(); state.danmaku=null; state.selectionAssist?.dispose(); state.selectionAssist=null; state.selectionTranslation?.dispose(); state.selectionTranslation=null; state.translation?.dispose?.(); state.translation=null; state.pendingSelection=null;
@@ -1160,7 +1452,7 @@
       state.reading=r;
     }
     const r=state.reading;
-    const status=()=>({url:location.href,documentId:state.documentId,preparationId:r.preparationId,revision:r.revision,quietMs:Date.now()-r.changedAt,extractions:r.extractions});
+    const status=()=>({url:location.href,documentId:state.documentId,preparationId:r.preparationId,revision:r.revision,quietMs:Date.now()-r.changedAt,extractions:r.extractions,activeHighlights:state.highlights?state.highlights.items.length:0});
     if(request.operation==='reading_status')return JSON.stringify(status());
     if(!r.prepared || r.prepared.revision!==r.revision || (request.refreshEmpty===true && !r.prepared.blocks.length)) {
       const started=performance.now(),walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT),groups=new Map(),visibility=new WeakMap();
@@ -1194,7 +1486,8 @@
     if (document.body) ensureSelectionAssist(request.lang);
     const siteFields=extractSiteFields(request.siteExtract);
     const activeAdapterId=activeSiteAdapter()?.id||undefined;
-    return JSON.stringify({...r.prepared,...status(),readyState:document.readyState,video:video?{elementId:id(video),currentTime:video.currentTime,duration:Number.isFinite(video.duration)&&video.duration>0?video.duration:null,paused:video.paused}:null,videoLearningMetadata:video?videoLearningMetadata():undefined,siteFields,activeAdapterId});
+    const canvasReader=isWeReadReaderPage()&&r.prepared.characters<120?getCanvasReaderSummary():undefined;
+    return JSON.stringify({...r.prepared,...status(),readyState:document.readyState,video:video?{elementId:id(video),currentTime:video.currentTime,duration:Number.isFinite(video.duration)&&video.duration>0?video.duration:null,paused:video.paused}:null,videoLearningMetadata:video?videoLearningMetadata():undefined,siteFields,activeAdapterId,canvasReader});
   }
   if (request.operation === 'highlights_clear') {
     state.highlights?.dispose(); state.highlights = null;
@@ -1280,6 +1573,18 @@
       } catch { return null; }
     };
     state.highlights?.dispose(); state.highlights = null;
+    const requestedCanvasFP = typeof request.canvasFingerprint === 'string' ? request.canvasFingerprint.trim() : '';
+    const hasRequestedCanvasItems = request.items.some(raw => raw && typeof raw === 'object' && typeof raw.surfaceId === 'string' && Array.isArray(raw.rects));
+    let boundCanvasFP = '';
+    let boundChapterIdx = -1;
+    if (hasRequestedCanvasItems) {
+      const liveFP = computeCanvasFingerprint();
+      if (requestedCanvasFP && liveFP.fingerprint && liveFP.fingerprint !== requestedCanvasFP) {
+        throw new Error('书页已翻页或变化，请重新读取后高亮');
+      }
+      boundCanvasFP = liveFP.fingerprint || requestedCanvasFP;
+      boundChapterIdx = readWeReadCatalog().chapterIndex;
+    }
     const applied = [], seen = new Set();
     let skipped = 0;
     for (let i = 0; i < request.items.length; i++) {
@@ -1289,8 +1594,40 @@
       const quote = normalizeSpace(raw.quote);
       const note = normalizeSpace(raw.note);
       const kind = typeof raw.kind === 'string' && kinds[raw.kind] ? raw.kind : 'key';
+      if (quote.length < 4 || quote.length > 240 || !note || note.length > 140) { skipped++; continue; }
+      if (typeof raw.surfaceId === 'string' && Array.isArray(raw.rects) && raw.rects.length) {
+        const canvasEl = state.canvasSurfaces.get(raw.surfaceId);
+        if (!canvasEl || !canvasEl.isConnected || !visible(canvasEl)) { skipped++; continue; }
+        const validRects = raw.rects.slice(0, 32).filter(r =>
+          r && Number.isFinite(r.left) && Number.isFinite(r.top) && Number.isFinite(r.width) && Number.isFinite(r.height)
+          && r.width >= 2 && r.height >= 2
+        ).map(r => ({left: Number(r.left), top: Number(r.top), width: Number(r.width), height: Number(r.height)}));
+        if (!validRects.length) { skipped++; continue; }
+        const cr = typeof canvasEl.getBoundingClientRect === 'function' ? canvasEl.getBoundingClientRect() : {width: 0, height: 0};
+        const canvasSize = {
+          width: Number(raw.canvasSize?.width) || cr.width || 1,
+          height: Number(raw.canvasSize?.height) || cr.height || 1,
+        };
+        const dedup = raw.surfaceId + '\n' + elementId + '\n' + quote;
+        if (seen.has(dedup)) continue;
+        seen.add(dedup);
+        applied.push({
+          id: 'hl_' + (applied.length + 1),
+          elementId,
+          el: canvasEl,
+          range: null,
+          canvasSurfaceId: raw.surfaceId,
+          canvasRects: validRects,
+          canvasSize,
+          quote,
+          note,
+          kind,
+          palette: kinds[kind],
+        });
+        continue;
+      }
       const el = state.nodes.get(elementId);
-      if (!el || !el.isConnected || !visible(el) || el.closest(forbidden) || quote.length < 4 || quote.length > 240 || !note || note.length > 140) { skipped++; continue; }
+      if (!el || !el.isConnected || !visible(el) || el.closest(forbidden)) { skipped++; continue; }
       const range = findQuoteRange(el, quote);
       if (!range) { skipped++; continue; }
       const dedup = elementId + '\n' + quote;
@@ -1375,6 +1712,23 @@
     let rafId = 0;
 
     const getLineRects = item => {
+      if (item.canvasRects && item.el) {
+        const cr = typeof item.el.getBoundingClientRect === 'function' ? item.el.getBoundingClientRect() : null;
+        if (!cr || cr.width < 10 || cr.height < 10) return [];
+        const baseW = item.canvasSize?.width || cr.width;
+        const baseH = item.canvasSize?.height || cr.height;
+        if (Math.abs(cr.width - baseW) > Math.max(12, baseW * 0.04) || Math.abs(cr.height - baseH) > Math.max(12, baseH * 0.04)) {
+          return [];
+        }
+        return item.canvasRects.map(r => ({
+          left: cr.left + r.left,
+          top: cr.top + r.top,
+          right: cr.left + r.left + r.width,
+          bottom: cr.top + r.top + r.height,
+          width: r.width,
+          height: r.height,
+        }));
+      }
       const raw = item.range && typeof item.range.getClientRects === 'function'
         ? [...item.range.getClientRects()]
         : [];
@@ -1492,9 +1846,20 @@
           row.append(tag, noteEl);
           row.addEventListener('click', () => {
             selectedId = item.id;
-            if (typeof item.el.scrollIntoView === 'function') item.el.scrollIntoView({block: 'center', behavior: 'smooth'});
-            if (typeof item.el.animate === 'function') {
-              try { item.el.animate([{outline: '2px solid ' + item.palette.dot}, {outline: '2px solid transparent'}], {duration: 1400}); } catch {}
+            if (item.canvasRects) {
+              const rects = getLineRects(item);
+              if (rects.length) {
+                const targetTop = rects[0].top + (window.scrollY ?? window.pageYOffset ?? 0);
+                const vh = window.innerHeight || document.documentElement?.clientHeight || 800;
+                if (rects[0].top < 40 || rects[0].bottom > vh - 40) {
+                  window.scrollTo({top: Math.max(0, Math.round(targetTop - vh * 0.35)), behavior: 'smooth'});
+                }
+              }
+            } else {
+              if (typeof item.el.scrollIntoView === 'function') item.el.scrollIntoView({block: 'center', behavior: 'smooth'});
+              if (typeof item.el.animate === 'function') {
+                try { item.el.animate([{outline: '2px solid ' + item.palette.dot}, {outline: '2px solid transparent'}], {duration: 1400}); } catch {}
+              }
             }
             renderTip();
           });
@@ -1528,7 +1893,7 @@
         if (!item.el.isConnected) continue;
         const rects = getLineRects(item);
         if (!rects.length) continue;
-        const cssOK = cssAppliedKinds.has(item.kind);
+        const cssOK = !item.canvasRects && cssAppliedKinds.has(item.kind);
         for (const r of rects.slice(0, 24)) {
           const mark = document.createElement('div');
           if (cssOK) {
@@ -1536,7 +1901,8 @@
             mark.style.cssText = `left:${Math.round(r.left + scrollX)}px;top:${Math.round(r.bottom + scrollY - 2)}px;width:${Math.round(r.width)}px;background:${item.palette.border};`;
           } else {
             mark.className = 'rect';
-            mark.style.cssText = `left:${Math.round(r.left + scrollX)}px;top:${Math.round(r.top + scrollY)}px;width:${Math.round(r.width)}px;height:${Math.round(r.height)}px;background:${item.palette.bg};`;
+            const borderRule = item.canvasRects ? `border-bottom:2px solid ${item.palette.border};box-sizing:border-box;` : '';
+            mark.style.cssText = `left:${Math.round(r.left + scrollX)}px;top:${Math.round(r.top + scrollY)}px;width:${Math.round(r.width)}px;height:${Math.round(r.height)}px;background:${item.palette.bg};${borderRule}`;
           }
           rectLayer.appendChild(mark);
         }
@@ -1549,7 +1915,11 @@
         const badgeH = 20;
         let badgeLeftClient;
         let badgeTopClient;
-        if (colLeft - badgeW - 8 >= 6) {
+        const preferRightMargin = Boolean(item.canvasRects && colBox.left > vw * 0.42 && colRight + 8 + badgeW <= vw - 6);
+        if (preferRightMargin) {
+          badgeLeftClient = colRight + 8;
+          badgeTopClient = firstRect.top + Math.max(0, (firstRect.height - badgeH) / 2);
+        } else if (colLeft - badgeW - 8 >= 6) {
           badgeLeftClient = colLeft - badgeW - 8;
           badgeTopClient = firstRect.top + Math.max(0, (firstRect.height - badgeH) / 2);
         } else if (colRight + 8 + badgeW <= vw - 6) {
@@ -1594,13 +1964,62 @@
       if (rafId) return;
       rafId = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(renderAnnotations) : setTimeout(renderAnnotations, 16);
     };
+    const hasCanvasItems = activeItems.some(item => Boolean(item.canvasRects));
+    const canvasWatchTimers = new Set();
+    let canvasPollInterval = 0;
+    let canvasMutationObserver = null;
+    const disposeCanvasHighlightsIfStale = () => {
+      if (!hasCanvasItems || !state.highlights || state.highlights.host !== host) return;
+      if (location.href !== boundURL) { state.highlights.dispose(); state.highlights = null; return; }
+      for (const item of activeItems) {
+        if (!item.canvasRects) continue;
+        if (!item.el.isConnected || !visible(item.el)) {
+          state.highlights.dispose(); state.highlights = null; return;
+        }
+        const cr = typeof item.el.getBoundingClientRect === 'function' ? item.el.getBoundingClientRect() : null;
+        if (!cr || Math.abs(cr.width - item.canvasSize.width) > Math.max(12, item.canvasSize.width * 0.04)) {
+          state.highlights.dispose(); state.highlights = null; return;
+        }
+      }
+      if (boundChapterIdx >= 0 && readWeReadCatalog().chapterIndex !== boundChapterIdx) {
+        state.highlights.dispose(); state.highlights = null; return;
+      }
+      if (boundCanvasFP) {
+        const live = computeCanvasFingerprint();
+        if (!live.fingerprint || live.fingerprint !== boundCanvasFP) {
+          state.highlights.dispose(); state.highlights = null;
+        }
+      }
+    };
+    const scheduleCanvasValidityCheck = (delays = [140, 460]) => {
+      if (!hasCanvasItems) return;
+      for (const ms of delays) {
+        const tid = setTimeout(() => {
+          canvasWatchTimers.delete(tid);
+          disposeCanvasHighlightsIfStale();
+        }, ms);
+        canvasWatchTimers.add(tid);
+      }
+    };
+    const onCanvasKey = ev => {
+      if (['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Space', ' '].includes(ev.key)) {
+        scheduleCanvasValidityCheck([140, 450]);
+      }
+    };
+    const onCanvasWheel = () => scheduleCanvasValidityCheck([180, 480]);
+    const onCanvasResize = () => {
+      scheduleAnnotations();
+      if (hasCanvasItems) scheduleCanvasValidityCheck([120, 400]);
+    };
     const onDocClick = ev => {
       if (ev.target === host) return;
+      if (hasCanvasItems) scheduleCanvasValidityCheck([160, 480]);
       const sel = window.getSelection?.();
       if (sel && !sel.isCollapsed && String(sel.toString() || '').trim().length >= 2) return;
       if (Number.isFinite(ev.clientX) && Number.isFinite(ev.clientY)) {
         const hit = activeItems.find(item => {
-          if (!item.el.isConnected || !item.el.contains?.(ev.target)) return false;
+          if (!item.el.isConnected) return false;
+          if (!item.canvasRects && !item.el.contains?.(ev.target)) return false;
           return getLineRects(item).some(r =>
             ev.clientX >= r.left - 2 && ev.clientX <= r.right + 2 && ev.clientY >= r.top - 2 && ev.clientY <= r.bottom + 2
           );
@@ -1613,8 +2032,20 @@
       }
       if (selectedId) { selectedId = null; renderTip(); }
     };
-    window.addEventListener('resize', scheduleAnnotations, {passive: true});
+    window.addEventListener('resize', onCanvasResize, {passive: true});
     document.addEventListener('click', onDocClick);
+    if (hasCanvasItems) {
+      document.addEventListener('keydown', onCanvasKey, {capture: true, passive: true});
+      window.addEventListener('wheel', onCanvasWheel, {capture: true, passive: true});
+      if (typeof MutationObserver === 'function') {
+        const watchRoot = document.querySelector('.wr_canvasContainer, .readerChapterContent') || document.body;
+        if (watchRoot) {
+          canvasMutationObserver = new MutationObserver(() => scheduleCanvasValidityCheck([120, 420]));
+          canvasMutationObserver.observe(watchRoot, {subtree: true, childList: true, attributes: true, attributeFilter: ['width', 'height', 'style', 'class']});
+        }
+      }
+      canvasPollInterval = setInterval(disposeCanvasHighlightsIfStale, 700);
+    }
 
     const dispose = () => {
       if (rafId) {
@@ -1622,18 +2053,27 @@
         else clearTimeout(rafId);
         rafId = 0;
       }
-      window.removeEventListener('resize', scheduleAnnotations);
+      for (const tid of canvasWatchTimers) clearTimeout(tid);
+      canvasWatchTimers.clear();
+      if (canvasPollInterval) { clearInterval(canvasPollInterval); canvasPollInterval = 0; }
+      canvasMutationObserver?.disconnect();
+      canvasMutationObserver = null;
+      window.removeEventListener('resize', onCanvasResize);
       document.removeEventListener('click', onDocClick);
+      if (hasCanvasItems) {
+        document.removeEventListener('keydown', onCanvasKey, {capture: true});
+        window.removeEventListener('wheel', onCanvasWheel, {capture: true});
+      }
       if (useCssHighlights) {
         for (const k of cssAppliedKinds) { try { CSS.highlights.delete('safapi-' + k); } catch {} }
       }
       styleEl?.remove();
       host.remove();
     };
-    state.highlights = {url: boundURL, documentId: state.documentId, items: applied.map(({id: hid, elementId, quote, note, kind}) => ({id: hid, elementId, quote, note, kind})), host, dispose};
+    state.highlights = {url: boundURL, documentId: state.documentId, canvasFingerprint: boundCanvasFP || undefined, items: applied.map(({id: hid, elementId, quote, note, kind}) => ({id: hid, elementId, quote, note, kind})), host, dispose};
     renderDock();
     renderAnnotations();
-    return JSON.stringify({applied: applied.length, skipped, ids: applied.map(x => x.id), url: location.href, documentId: state.documentId});
+    return JSON.stringify({applied: applied.length, skipped, ids: applied.map(x => x.id), url: location.href, documentId: state.documentId, canvasFingerprint: boundCanvasFP || undefined});
   }
   const txExcludedBase = 'form,input,textarea,select,button,[contenteditable="true"],[role="textbox"],nav,aside,script,style,noscript,iframe,svg,canvas,pre,kbd,samp,math,.katex,.MathJax,[aria-hidden="true"],[data-safapi-overlay]';
   const ensureTranslationStore = () => {
@@ -1967,10 +2407,30 @@
     const siteFields = extractSiteFields(request.siteExtract);
     const activeAdapterId = activeSiteAdapter()?.id || undefined;
     const scrollTarget = findScrollableTarget();
+    let finalBlocks = blocks;
+    let canvasReader;
+    if (isWeReadReaderPage()) {
+      const proseChars = blocks
+        .filter(b => {
+          const el = state.nodes.get(b.elementId);
+          return !el || !el.closest('.readerTopBar,.renderTarget_pager,.readerControls,.readerCatalog,.readerFooter,.renderTargetPageInfo,.renderTargetPageInfo_header');
+        })
+        .reduce((sum, b) => sum + b.text.length, 0);
+      if (proseChars < 120) {
+        const summary = getCanvasReaderSummary();
+        if (summary) {
+          canvasReader = summary;
+          finalBlocks = [];
+        }
+      }
+    }
     return JSON.stringify({documentId: state.documentId, title: document.title.slice(0, 500), url: location.href,
-      selection: String(window.getSelection?.() || '').slice(0, 8000), excerpt: body, blocks, fields, interactive, scroll: scrollSummary(scrollTarget), links, videos, liveCaptions, videoLearningMetadata:videos.length?videoLearningMetadata():undefined,
-      siteFields, activeAdapterId,
-      limitations: ['Only rendered DOM and accessible text tracks; no audio transcription, OCR, cross-origin frames or unopened mail history.', 'Block list and page text are bounded.']});
+      selection: String(window.getSelection?.() || '').slice(0, 8000), excerpt: body, blocks: finalBlocks, fields, interactive, scroll: scrollSummary(scrollTarget), links, videos, liveCaptions, videoLearningMetadata:videos.length?videoLearningMetadata():undefined,
+      siteFields, activeAdapterId, canvasReader,
+      activeHighlights: state.highlights ? state.highlights.items.length : 0,
+      limitations: canvasReader
+        ? ['WeRead Web renders book prose on Canvas; local macOS Vision OCR reads the visible chapter canvases without bypassing DRM.', 'Block list and chapter scan are bounded to the active chapter.']
+        : ['Only rendered DOM and accessible text tracks; no audio transcription, OCR, cross-origin frames or unopened mail history.', 'Block list and page text are bounded.']});
   }
   if (request.url !== location.href || request.documentId !== state.documentId) throw new Error('页面已变化，请重新读取后操作');
   if (request.operation === 'scroll') {
@@ -2011,6 +2471,41 @@
     else if (act === 'forward') history.forward();
     else location.reload();
     return JSON.stringify({navigated: true, action: act});
+  }
+  if (request.operation === 'locate' && typeof request.surfaceId === 'string' && Array.isArray(request.rects) && request.rects.length) {
+    const reqFP = typeof request.canvasFingerprint === 'string' ? request.canvasFingerprint : '';
+    const liveFP = computeCanvasFingerprint();
+    if (reqFP && liveFP.fingerprint && liveFP.fingerprint !== reqFP) {
+      throw new Error('书页已翻页，该引用来自之前读过的页面');
+    }
+    const canvasEl = state.canvasSurfaces.get(request.surfaceId);
+    if (!canvasEl || !canvasEl.isConnected || !visible(canvasEl)) {
+      throw new Error('目标书页画布已不可见，请重新读取');
+    }
+    const cr = canvasEl.getBoundingClientRect();
+    const valid = request.rects.slice(0, 24).filter(r => r && Number.isFinite(r.left) && Number.isFinite(r.top) && r.width > 1 && r.height > 1);
+    if (!valid.length) throw new Error('引用坐标无效');
+    const first = valid[0];
+    const vh = window.innerHeight || document.documentElement?.clientHeight || 800;
+    const targetViewportTop = cr.top + first.top;
+    if (targetViewportTop < 40 || targetViewportTop > vh - 60) {
+      const sy = window.scrollY ?? window.pageYOffset ?? 0;
+      window.scrollTo({top: Math.max(0, Math.round(sy + targetViewportTop - vh * 0.35)), behavior: 'instant'});
+    }
+    const crAfter = canvasEl.getBoundingClientRect();
+    const sx = window.scrollX ?? window.pageXOffset ?? 0;
+    const sy = window.scrollY ?? window.pageYOffset ?? 0;
+    const pulseHost = document.createElement('div');
+    pulseHost.setAttribute('data-safapi-overlay', 'locate-pulse');
+    pulseHost.style.cssText = 'all:initial;position:absolute;top:0;left:0;width:0;height:0;pointer-events:none;z-index:2147483647;';
+    for (const r of valid) {
+      const box = document.createElement('div');
+      box.style.cssText = `position:absolute;left:${Math.round(crAfter.left + r.left + sx - 2)}px;top:${Math.round(crAfter.top + r.top + sy - 2)}px;width:${Math.round(r.width + 4)}px;height:${Math.round(r.height + 4)}px;border:2px solid #ffb300;background:rgba(255,236,153,0.45);border-radius:4px;pointer-events:none;`;
+      pulseHost.appendChild(box);
+    }
+    (document.documentElement || document.body).appendChild(pulseHost);
+    setTimeout(() => pulseHost.remove(), 2400);
+    return JSON.stringify({located: true, text: String(request.quote || '').slice(0, 2400)});
   }
   const el = state.nodes.get(request.elementId);
   if (!el || !el.isConnected || !visible(el)) throw new Error('目标已移除或不可见，请重新读取');

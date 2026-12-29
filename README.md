@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/dull-bird/safapi/releases/download/v0.10.0/SafaPi-0.10.0-universal.dmg"><strong>Download macOS DMG (v0.10.0)</strong></a> ·
+  <a href="https://github.com/dull-bird/safapi/releases/download/v0.11.0/SafaPi-0.11.0-universal.dmg"><strong>Download macOS DMG (v0.11.0)</strong></a> ·
   <a href="https://dull-bird.github.io/safapi/">Homepage</a> ·
   <a href="README.zh-CN.md">简体中文</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
@@ -101,8 +101,10 @@ Ordinary users shouldn't have to know what "A2UI" is or ask for UI components by
 
 ---
 
-## Highlights in v0.10.0
+## Highlights in v0.11.0
 
+- **WeRead Web (`weread.qq.com`) On-Device Vision OCR & Full-Chapter Reading**: Reads Canvas-rendered book pages locally via macOS Apple Vision (`VNRecognizeTextRequest`) with zero extra permissions or extensions; automatically performs a bounded single-chapter scan (up to 20 spreads / 40 pages) on your first question or via the **Scan Chapter** chip, caches the full deduplicated chapter in memory, and restores your exact reading page.
+- **On-Page Canvas Highlights & Auto-Clear on Page Flip**: Draws local read-only highlights, underlines, outer-margin badges, and plain-text note tooltips at exact sentence coordinates directly over WeRead book pages (plus clickable `safari_locate` citations), automatically clearing stale overlays whenever you turn a page or switch chapters.
 - **Tab-Bound Workspace Folders & Derived Tab Inheritance**: Bind a local folder per conversation/tab right from the bar (Finder reveal, Join recent workspace, Detach tab, Unbind). Derived Safari tabs opened via agent actions, adjacent same-window clicks, or native Tab Groups inherit the binding automatically across restarts.
 - **Fail-Closed Workspace Tools & ACP Routing**: Adds 7 bounded `workspace_*` tools while keeping unbound chats at zero local filesystem or shell permissions; inside an explicitly bound folder, POSIX `realpath`/`lstat` containment protects against escapes, write/edit actions follow **Browser Control**, and Trash deletion / shell commands always pause for inline confirmation across both Pi and ACP backends.
 - **Multimodal Local File Attachments**: Paste (`⌘V`), drag-drop, or pick images, video (keyframe sampling), audio, PDF text, and code/files cleanly — in-workspace files are referenced in place without copying, while external files stage privately under `~/Library/Application Support/SafariPi/attachments/<scopeID>/` with `<attached_files>` context and native image/audio blocks.
@@ -146,7 +148,7 @@ Bring the subscriptions or API credentials you already run in terminal. Configur
 
 ### Option 1: Install Universal DMG (macOS 14+, Apple Silicon & Intel)
 
-1. Download [**SafaPi-0.10.0-universal.dmg**](https://github.com/dull-bird/safapi/releases/download/v0.10.0/SafaPi-0.10.0-universal.dmg) from [Releases](https://github.com/dull-bird/safapi/releases/tag/v0.10.0).
+1. Download [**SafaPi-0.11.0-universal.dmg**](https://github.com/dull-bird/safapi/releases/download/v0.11.0/SafaPi-0.11.0-universal.dmg) from [Releases](https://github.com/dull-bird/safapi/releases/tag/v0.11.0).
 2. Drag `SafaPi.app` into `/Applications`.
 3. Public open-source builds are strictly **ad-hoc signed** (`Signature=adhoc`) without Apple notarization — clear the macOS quarantine attribute once in Terminal before first launch:
 
@@ -195,7 +197,7 @@ python3 -m unittest discover -s Tests/Packaging -p 'test_*.py'
 
 # Build ad-hoc public universal DMG and verify payload
 SIGN_IDENTITY=- ./scripts/package-dmg.sh
-python3 scripts/check-dmg.py dist/SafaPi-0.10.0-universal.dmg
+python3 scripts/check-dmg.py dist/SafaPi-0.11.0-universal.dmg
 dist/SafaPi.app/Contents/MacOS/SafaPi --self-test
 ```
 

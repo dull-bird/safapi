@@ -73,6 +73,9 @@ extension AppleEventsSafariBridge: ReadingObservationBridge {}
         }
     }
     @Published private(set) var activeHighlightsCount = 0
+    @Published private(set) var canvasChapterScreensCount = 0
+    @Published private(set) var canvasChapterComplete = false
+    @Published private(set) var canvasChapterTitle = ""
     @Published private(set) var aiSuggestedActions: [ChatQuickAction] = []
     @Published private(set) var videoActivated = false
     private var genericVideoPresent = false
@@ -85,8 +88,23 @@ extension AppleEventsSafariBridge: ReadingObservationBridge {}
     static func videoPreparationModel(for language: ResolvedAppLanguage) -> String {
         L10n.t("当前已选模型（精简思考）", "Active model (minimal thinking)", language)
     }
+    var hasCanvasReader: Bool {
+        if snapshot["canvasReader"] is [String: Any] { return true }
+        if let url = currentURL, PageIntentSuggestions.isWeReadReaderURL(url) { return true }
+        return false
+    }
+
+    func updateCanvasChapterStatus(screensCount: Int, isComplete: Bool, chapterTitle: String, url: String?) {
+        guard url == nil || currentURL == url else { return }
+        canvasChapterScreensCount = max(0, screensCount)
+        canvasChapterComplete = isComplete
+        canvasChapterTitle = chapterTitle
+        if let u = currentURL { status = friendlyStatus(url: u) }
+    }
+
     var automaticAIEnabled: Bool {
         guard !blocked else { return false }
+        if hasCanvasReader { return false }
         if hasVideo { return videoActivated && videoTimelineEnabled && videoAIEnabled }
         // A paused initial detail player must not become an ordinary proactive request.
         // An inline/unplayed generic video is not a veto on independently authorized article reading.
@@ -240,6 +258,27 @@ extension AppleEventsSafariBridge: ReadingObservationBridge {}
                 : L10n.t("正在等页面加载稳定…", "Waiting for page to settle…", lang)
         }
         if snapshot["url"] as? String != url { return L10n.t("等待读取这页。", "Waiting to read this page.", lang) }
+        if snapshot["canvasReader"] is [String: Any] {
+            if canvasChapterScreensCount > 0 {
+                if canvasChapterComplete {
+                    return L10n.t(
+                        "微信读书：已通读本章（\(canvasChapterScreensCount) 屏），支持整章问答与本页标重点。",
+                        "WeRead: chapter scanned (\(canvasChapterScreensCount) screens); Q&A and highlights ready.",
+                        lang
+                    )
+                }
+                return L10n.t(
+                    "微信读书：已累计读取 \(canvasChapterScreensCount) 屏，提问或点「通读本章」可扫读整章。",
+                    "WeRead: \(canvasChapterScreensCount) screen(s) read; ask or click Scan Chapter.",
+                    lang
+                )
+            }
+            return L10n.t(
+                "已识别微信读书书页，提问默认通读本章，支持本页原位标重点。",
+                "WeRead book ready; asking scans the chapter and supports on-page highlights.",
+                lang
+            )
+        }
         if (snapshot["blocks"] as? [[String: Any]] ?? []).isEmpty {
             return hasVideo
                 ? L10n.t("已识别播放器，正文不可提取。", "Video player detected; no prose body.", lang)
@@ -302,7 +341,7 @@ extension AppleEventsSafariBridge: ReadingObservationBridge {}
         subtitlePrefetchTask?.cancel(); subtitlePrefetchTask = nil; subtitlePrefetchKey = ""
         timelineTask?.cancel(); timelineTask = nil; timelineFailed = false; videoTip = nil
         videoActivated = false; genericVideoPresent = false; playbackDocumentID = ""; playbackSource = ""; playbackURL = ""; playbackPlayerID = ""; activationID = UUID().uuidString
-        videoProgress = .init(); videoStatus = L10n.t("等待播放器和已有字幕…", "Waiting for player & subtitles…", resolvedLanguage); proactiveStatus = ""; proactiveFailed = false; videoTimelineSettled = false; videoAIUpdatedCount = 0; captionCueCount = 0; captionTrackLabel = ""; captionNeedsLogin = false; cachedSubtitles = nil; videoChapters = []; videoChaptersLoading = false; videoChaptersStatus = ""; videoChaptersAttemptedDocumentID = nil; preloadedTimelineSummary = nil; preloadedTimelineSummaryModel = nil; activeHighlightsCount = 0; aiSuggestedActions = []
+        videoProgress = .init(); videoStatus = L10n.t("等待播放器和已有字幕…", "Waiting for player & subtitles…", resolvedLanguage); proactiveStatus = ""; proactiveFailed = false; videoTimelineSettled = false; videoAIUpdatedCount = 0; captionCueCount = 0; captionTrackLabel = ""; captionNeedsLogin = false; cachedSubtitles = nil; videoChapters = []; videoChaptersLoading = false; videoChaptersStatus = ""; videoChaptersAttemptedDocumentID = nil; preloadedTimelineSummary = nil; preloadedTimelineSummaryModel = nil; activeHighlightsCount = 0; canvasChapterScreensCount = 0; canvasChapterComplete = false; canvasChapterTitle = ""; aiSuggestedActions = []
         if let tab = currentTab {
             let previous = cleanupTask, bridge = self.bridge
             cleanupTask = Task { @MainActor in
@@ -409,6 +448,9 @@ extension AppleEventsSafariBridge: ReadingObservationBridge {}
                 revisionChecks += 1
                 let state = try await videoPageOperation(tab: tab, request: ["operation": "reading_status"])
                 guard expected == generation, allowsPreparation(tab.url), mayContinue(), CompanionPrivacy.sameDocumentURL(state["url"] as? String ?? "", tab.url) else { return }
+                if let liveHL = state["activeHighlights"] as? Int, liveHL != activeHighlightsCount {
+                    activeHighlightsCount = max(0, liveHL)
+                }
                 let stateDoc = state["documentId"] as? String
                 let documentReloaded = previousDocumentID != nil && stateDoc != nil && stateDoc != previousDocumentID
                 let same = stateDoc == previousDocumentID && state["preparationId"] as? String == snapshot["preparationId"] as? String && state["revision"] as? Int == snapshot["revision"] as? Int
@@ -429,6 +471,7 @@ extension AppleEventsSafariBridge: ReadingObservationBridge {}
             let isQuiet = (value["quietMs"] as? Double ?? 2000) >= 1000
             let hasReadableContent = rawBlocks.contains { !($0["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
                 || value["video"] is [String: Any]
+                || value["canvasReader"] is [String: Any]
             // Browser completion can be held open by unrelated resources. Give readable
             // content one short settle chance, but never turn an absent document into evidence.
             if value["status"] as? String == "waiting" || (isLoading && !hasReadableContent) {

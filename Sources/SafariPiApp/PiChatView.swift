@@ -490,6 +490,7 @@ struct PiChatView: View {
                     sitePacks: tabMonitor.sitePacks,
                     activeTab: tabMonitor.registry.activeTab,
                     permissionMode: tabMonitor.permissionMode,
+                    isScanningChapter: tabMonitor.isScanningCanvasChapter,
                     usedActionIDs: usedQuickActionIDs,
                     onSelect: triggerQuickAction
                 )
@@ -672,6 +673,10 @@ struct PiChatView: View {
     private func triggerQuickAction(_ action: ChatQuickAction) {
         if action.id == PageIntentSuggestions.persistentClearHighlightsActionID {
             Task { await tabMonitor.companion.clearPageHighlights() }
+            return
+        }
+        if action.id == PageIntentSuggestions.persistentScanChapterActionID {
+            Task { await tabMonitor.scanCurrentWeReadChapterManually() }
             return
         }
         if let rawA2UI = action.a2uiSurfaceJSON,
@@ -1124,6 +1129,7 @@ private struct QuickActionSuggestionsBar: View {
     @ObservedObject var sitePacks: SitePackManager
     let activeTab: TrackedTabInfo?
     let permissionMode: AgentPermissionMode
+    let isScanningChapter: Bool
     let usedActionIDs: Set<String>
     let onSelect: (ChatQuickAction) -> Void
     @AppStorage(AppLanguage.defaultsKey) private var appLanguageRaw = AppLanguage.zhHans.rawValue
@@ -1184,6 +1190,14 @@ private struct QuickActionSuggestionsBar: View {
         var persistent: [ChatQuickAction] = [
             PageIntentSuggestions.highlightPageAction(activeCount: companion.activeHighlightsCount, language: lang)
         ]
+        if companion.hasCanvasReader {
+            persistent.append(PageIntentSuggestions.scanChapterAction(
+                scannedScreens: companion.canvasChapterScreensCount,
+                isComplete: companion.canvasChapterComplete,
+                isScanning: isScanningChapter,
+                language: lang
+            ))
+        }
         if companion.activeHighlightsCount > 0 {
             persistent.append(PageIntentSuggestions.clearHighlightsAction(language: lang))
         }
@@ -1195,7 +1209,8 @@ private struct QuickActionSuggestionsBar: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(actions) { action in
-                        let isHighlightedChip = action.id == PageIntentSuggestions.persistentHighlightActionID && companion.activeHighlightsCount > 0
+                        let isHighlightedChip = (action.id == PageIntentSuggestions.persistentHighlightActionID && companion.activeHighlightsCount > 0)
+                            || (action.id == PageIntentSuggestions.persistentScanChapterActionID && (companion.canvasChapterComplete || isScanningChapter))
                         Button {
                             onSelect(action)
                         } label: {
@@ -1221,9 +1236,11 @@ private struct QuickActionSuggestionsBar: View {
                         .buttonStyle(.plain)
                         .help(action.id == PageIntentSuggestions.persistentClearHighlightsActionID
                               ? L10n.t("立即清除当前网页上的所有重点高亮与浮标批注", "Immediately clear all highlights and margin notes on this webpage", lang)
-                              : (action.requiresClarification
+                              : (action.id == PageIntentSuggestions.persistentScanChapterActionID
+                                 ? L10n.t("本机视觉扫读当前整个章节并自动回到原页（不发往大模型，扫完即可整章总结与追问）", "Scan the full active chapter locally with Apple Vision OCR and return to your current page", lang)
+                                 : (action.requiresClarification
                                  ? L10n.t("先读取内容并向你确认意图，再动笔", "Reads content and clarifies your intent before writing", lang)
-                                 : action.prompt))
+                                 : action.prompt)))
                     }
                 }
                 .padding(.vertical, 1)
