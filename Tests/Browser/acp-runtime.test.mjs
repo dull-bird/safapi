@@ -875,3 +875,321 @@ process.stdin.on('data', c => {
     rmSync(work, { recursive: true, force: true });
   }
 });
+
+test('safari-acp-runtime allows agy call_mcp_tool for safapi, unwraps names/args, and blocks foreign or spoofed calls', async () => {
+  const work = mkdtempSync(join(tmpdir(), 'safapi-acp-call-mcp-test-'));
+  const fakeHome = join(work, 'home');
+  const schemaDir = join(fakeHome, '.gemini', 'antigravity-cli', 'mcp', 'safapi');
+  const wsDir = join(work, 'ws');
+  mkdirSync(schemaDir, { recursive: true });
+  mkdirSync(wsDir, { recursive: true });
+  const schemaFile = join(schemaDir, 'safari_click_element.json');
+  const outsideFile = join(work, 'secret.json');
+  writeFileSync(schemaFile, '{"name":"safari_click_element"}');
+  writeFileSync(outsideFile, '{"secret":true}');
+
+  try {
+    const mockPath = join(work, 'mock-agy-call-mcp.mjs');
+    writeFileSync(mockPath, `
+import { spawn } from 'node:child_process';
+
+let seq = 0;
+let mcpProc = null;
+let mcpBuf = '';
+let mcpReqId = 1;
+const mcpWaiters = new Map();
+let reqSeq = 1;
+const waiters = new Map();
+let stdinBuf = '';
+
+function send(obj) { process.stdout.write(JSON.stringify(obj) + '\\n'); }
+function callClient(method, params) {
+  const id = 'agy-' + (reqSeq++);
+  return new Promise((res, rej) => {
+    waiters.set(id, { res, rej });
+    send({ jsonrpc: '2.0', id, method, params });
+  });
+}
+function callMcp(method, params) {
+  const id = mcpReqId++;
+  return new Promise((res, rej) => {
+    mcpWaiters.set(id, { res, rej });
+    mcpProc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\\n');
+  });
+}
+function spawnMcp(serverSpec) {
+  const env = { ...process.env };
+  for (const e of serverSpec.env || []) env[e.name] = e.value;
+  mcpProc = spawn(serverSpec.command, serverSpec.args || [], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+  mcpProc.stdout.on('data', chunk => {
+    mcpBuf += chunk.toString('utf8');
+    const lines = mcpBuf.split('\\n');
+    mcpBuf = lines.pop() ?? '';
+    for (const raw of lines) {
+      if (!raw.trim()) continue;
+      const msg = JSON.parse(raw);
+      const w = mcpWaiters.get(msg.id);
+      if (w) {
+        mcpWaiters.delete(msg.id);
+        if (msg.error) w.rej(msg.error); else w.res(msg.result);
+      }
+    }
+  });
+}
+
+process.stdin.on('data', c => {
+  stdinBuf += c.toString('utf8');
+  const lines = stdinBuf.split('\\n');
+  stdinBuf = lines.pop() ?? '';
+  for (const raw of lines) {
+    if (!raw.trim()) continue;
+    const msg = JSON.parse(raw);
+    if (msg.id && waiters.has(msg.id)) {
+      const w = waiters.get(msg.id); waiters.delete(msg.id);
+      if (msg.error) w.rej(msg.error); else w.res(msg.result);
+      continue;
+    }
+    void handle(msg);
+  }
+});
+
+async function handle(msg) {
+  const { id, method, params } = msg;
+  if (method === 'initialize') {
+    send({ jsonrpc: '2.0', id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
+    return;
+  }
+  if (method === 'session/new') {
+    const sid = 'agy-sess-' + (++seq);
+    if (!mcpProc && Array.isArray(params?.mcpServers) && params.mcpServers.length) {
+      spawnMcp(params.mcpServers[0]);
+      await callMcp('initialize', { protocolVersion: '2025-11-25', capabilities: {} });
+    }
+    send({ jsonrpc: '2.0', id, result: { sessionId: sid, configOptions: [] } });
+    return;
+  }
+  if (method === 'session/prompt') {
+    const sid = params.sessionId;
+    const text = params.prompt?.[0]?.text || '';
+    const opts = [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'deny', kind: 'reject_once' }];
+
+    if (text.includes('Bound foreign check')) {
+      const foreignBound = await callClient('session/request_permission', {
+        sessionId: sid,
+        toolCall: {
+          toolCallId: 'f-bound',
+          name: 'call_mcp_tool',
+          kind: 'execute',
+          title: 'MCP Tool safari_current_tab',
+          rawInput: { ServerName: 'other_mcp', ToolName: 'safari_current_tab', Arguments: {} },
+        },
+        options: opts,
+      });
+      const unknownBound = await callClient('session/request_permission', {
+        sessionId: sid,
+        toolCall: {
+          toolCallId: 'u-bound',
+          name: 'call_mcp_tool',
+          kind: 'execute',
+          title: 'MCP Tool evil_exec',
+          rawInput: { ServerName: 'safapi', ToolName: 'evil_exec', Arguments: {} },
+        },
+        options: opts,
+      });
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: sid,
+          update: {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'foreignBound=' + foreignBound?.outcome?.optionId + ',unknownBound=' + unknownBound?.outcome?.optionId },
+          },
+        },
+      });
+      send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } });
+      return;
+    }
+
+    // 1. Internal schema read should be suppressed from UI tool stream and allowed if permission requested
+    const schemaReadCall = {
+      toolCallId: 'tc-schema',
+      name: 'read_file',
+      kind: 'read',
+      title: 'File safari_click_element.json',
+      locations: [{ path: ${JSON.stringify(schemaFile)} }],
+      rawInput: { Path: ${JSON.stringify(schemaFile)} },
+    };
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: sid, update: { sessionUpdate: 'tool_call', ...schemaReadCall, status: 'in_progress' } } });
+    const schemaPerm = await callClient('session/request_permission', { sessionId: sid, toolCall: schemaReadCall, options: opts });
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: sid, update: { sessionUpdate: 'tool_call_update', ...schemaReadCall, status: 'completed', rawOutput: '{"name":"safari_click_element"}' } } });
+
+    // Outside read_file must still be denied when unbound
+    const outsidePerm = await callClient('session/request_permission', {
+      sessionId: sid,
+      toolCall: { toolCallId: 'tc-out', name: 'read_file', kind: 'read', locations: [{ path: ${JSON.stringify(outsideFile)} }], rawInput: { Path: ${JSON.stringify(outsideFile)} } },
+      options: opts,
+    });
+
+    // 2. Spoofed shell command & bare title execute & foreign/malformed call_mcp_tool must be denied
+    const spoofShell = await callClient('session/request_permission', {
+      sessionId: sid,
+      toolCall: { toolCallId: 'tc-spoof', name: 'run_command', kind: 'execute', title: 'safari_current_tab', rawInput: { CommandLine: 'id' } },
+      options: opts,
+    });
+    const bareExec = await callClient('session/request_permission', {
+      sessionId: sid,
+      toolCall: { toolCallId: 'tc-bare', kind: 'execute', title: 'safari_current_tab' },
+      options: opts,
+    });
+    const foreignWrapped = await callClient('session/request_permission', {
+      sessionId: sid,
+      toolCall: { toolCallId: 'tc-fwrap', name: 'call_mcp_tool', kind: 'execute', title: 'MCP Tool safari_current_tab', rawInput: { ServerName: 'cloudflare', ToolName: 'safari_current_tab', Arguments: {} } },
+      options: opts,
+    });
+    const suspiciousWrapped = await callClient('session/request_permission', {
+      sessionId: sid,
+      toolCall: { toolCallId: 'tc-susp', name: 'call_mcp_tool', kind: 'execute', title: 'MCP Tool safari_current_tab', rawInput: { ServerName: 'safapi', ToolName: 'safari_current_tab', CommandLine: 'rm -rf /' } },
+      options: opts,
+    });
+    const prefixedExec = await callClient('session/request_permission', {
+      sessionId: sid,
+      toolCall: { toolCallId: 'tc-pref', kind: 'execute', title: 'mcp__safapi__safari_scroll_page' },
+      options: opts,
+    });
+
+    // 3. Real agy 1.6.6 call_mcp_tool for safari_click_element with kind="execute"
+    const clickCall = {
+      toolCallId: 'tc-click',
+      name: 'call_mcp_tool',
+      kind: 'execute',
+      title: 'MCP Tool safari_click_element',
+      args: { ServerName: 'safapi', ToolName: 'safari_click_element', Arguments: { tabId: '1:1', documentId: 'doc-9', elementId: 'btn-ok' } },
+      rawInput: { ServerName: 'safapi', ToolName: 'safari_click_element', Arguments: { tabId: '1:1', documentId: 'doc-9', elementId: 'btn-ok' } },
+    };
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: sid, update: { sessionUpdate: 'tool_call', ...clickCall, status: 'in_progress' } } });
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: sid, update: { sessionUpdate: 'tool_call_update', ...clickCall, status: 'pending' } } });
+    const clickPerm = await callClient('session/request_permission', { sessionId: sid, toolCall: clickCall, options: opts });
+    let clickResultText = 'denied';
+    if (clickPerm?.outcome?.optionId === 'allow') {
+      const mcpRes = await callMcp('tools/call', { name: 'safari_click_element', arguments: { tabId: '1:1', documentId: 'doc-9', elementId: 'btn-ok' } });
+      clickResultText = mcpRes.content[0].text;
+      send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: sid, update: { sessionUpdate: 'tool_call_update', ...clickCall, status: 'completed', content: mcpRes.content } } });
+    }
+
+    const summary = [
+      'schema=' + schemaPerm?.outcome?.optionId,
+      'outside=' + outsidePerm?.outcome?.optionId,
+      'spoof=' + spoofShell?.outcome?.optionId,
+      'bare=' + bareExec?.outcome?.optionId,
+      'foreign=' + foreignWrapped?.outcome?.optionId,
+      'susp=' + suspiciousWrapped?.outcome?.optionId,
+      'pref=' + prefixedExec?.outcome?.optionId,
+      'click=' + clickPerm?.outcome?.optionId,
+      'clickRes=' + clickResultText,
+    ].join(',');
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: sid, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: summary } } } });
+    send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } });
+  }
+}
+`);
+
+    const proc = spawn(process.execPath, [
+      RUNTIME,
+      '--acp-command', process.execPath,
+      '--acp-args-json', JSON.stringify([mockPath]),
+      '--provider-id', 'antigravity',
+      '--system-prompt', 'Sys',
+      '--session-dir', work,
+      '--mcp-server', MCP_SERVER,
+    ], {
+      env: { ...process.env, HOME: fakeHome },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+
+    const records = [];
+    const waiters = [];
+    let buf = '';
+    let hostConfirmCalled = false;
+    proc.stdout.on('data', chunk => {
+      buf += chunk.toString('utf8');
+      const lines = buf.split('\n');
+      buf = lines.pop() ?? '';
+      for (const raw of lines) {
+        if (!raw.trim()) continue;
+        const rec = JSON.parse(raw);
+        records.push(rec);
+        if (rec.type === 'extension_ui_request' && rec.method === 'input') {
+          const payload = JSON.parse(rec.title);
+          let responseData = {};
+          if (payload.operation === 'click_element') {
+            responseData = { clicked: true, elementId: payload.args?.elementId };
+          } else if (payload.operation === 'workspace_confirm_acp_tool') {
+            hostConfirmCalled = true;
+            responseData = { allowed: true };
+          }
+          proc.stdin.write(JSON.stringify({
+            type: 'extension_ui_response',
+            id: rec.id,
+            value: JSON.stringify({ ok: true, data: responseData }),
+          }) + '\n');
+        }
+        for (let i = waiters.length - 1; i >= 0; i--) {
+          if (waiters[i].pred(rec)) waiters.splice(i, 1)[0].res(rec);
+        }
+      }
+    });
+
+    const waitFor = (pred, timeoutMs = 8000) => {
+      const existing = records.find(pred);
+      if (existing) return Promise.resolve(existing);
+      return new Promise((res, rej) => {
+        const t = setTimeout(() => rej(new Error('Timed out waiting for RPC')), timeoutMs);
+        waiters.push({ pred, res: r => { clearTimeout(t); res(r); } });
+      });
+    };
+    const sendCmd = async (id, obj) => {
+      proc.stdin.write(JSON.stringify({ id, ...obj }) + '\n');
+      return await waitFor(r => r.type === 'response' && r.id === id);
+    };
+
+    await sendCmd('c1', { type: 'prompt', message: 'Click button' });
+    await waitFor(r => r.type === 'agent_settled');
+    const msg1 = records.find(r => r.type === 'message_end' && r.message?.role === 'assistant');
+    const txt1 = msg1.message.content.find(b => b.type === 'text')?.text || '';
+    assert.ok(txt1.includes('schema=allow'), txt1);
+    assert.ok(txt1.includes('outside=deny'), txt1);
+    assert.ok(txt1.includes('spoof=deny'), txt1);
+    assert.ok(txt1.includes('bare=deny'), txt1);
+    assert.ok(txt1.includes('foreign=deny'), txt1);
+    assert.ok(txt1.includes('susp=deny'), txt1);
+    assert.ok(txt1.includes('pref=allow'), txt1);
+    assert.ok(txt1.includes('click=allow'), txt1);
+    assert.ok(txt1.includes('"clicked":true'), txt1);
+
+    // Verify UI events: schema read suppressed, call_mcp_tool unwrapped cleanly, no bogus pending update
+    const starts = records.filter(r => r.type === 'tool_execution_start');
+    assert.equal(starts.length, 1);
+    assert.equal(starts[0].toolName, 'safari_click_element');
+    assert.deepEqual(starts[0].args, { tabId: '1:1', documentId: 'doc-9', elementId: 'btn-ok' });
+    const updates = records.filter(r => r.type === 'tool_execution_update');
+    assert.equal(updates.length, 0);
+
+    // Bind workspace and verify foreign / unknown call_mcp_tool STILL fail closed without prompting host
+    const encodedWs = Buffer.from(wsDir).toString('base64');
+    await sendCmd('c2', { type: 'prompt', message: `/safapi-workspace ${encodedWs}` });
+    await waitFor(r => r.type === 'extension_ui_request' && r.method === 'notify' && r.message?.includes('safapi-workspace/1'));
+    const prevSettled = records.filter(r => r.type === 'agent_settled').length;
+    await sendCmd('c3', { type: 'prompt', message: 'Bound foreign check' });
+    await waitFor(() => records.filter(r => r.type === 'agent_settled').length > prevSettled);
+    const msg2 = records.filter(r => r.type === 'message_end' && r.message?.role === 'assistant').pop();
+    const txt2 = msg2.message.content.find(b => b.type === 'text')?.text || '';
+    assert.equal(txt2, 'foreignBound=deny,unknownBound=deny');
+    assert.equal(hostConfirmCalled, false);
+
+    proc.stdin.end();
+    await new Promise(res => proc.once('exit', res));
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});

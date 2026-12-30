@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.1
+
+### Fixes
+- **Antigravity (`agy` 1.6.6+) MCP Browser Control Compatibility**:
+  - Updated the ACP permission gate in `safari-acp-runtime.mjs` to support Antigravity's deferred `call_mcp_tool` dispatcher (`kind: "execute"`, `ServerName: "safapi"`, `ToolName: "<audited SafaPi tool>"`), resolving the bug where all SafaPi browser-control, inspection, highlight, translate, and search tools were rejected as unauthorized `call_mcp_tool` calls.
+  - Preserved strict fail-closed security: foreign MCP servers (`ServerName !== "safapi"`), unknown tools, suspicious shell-command fields, and title-spoofed commands remain hard-denied even when a workspace folder is bound.
+  - Unwrapped `call_mcp_tool` tool names and arguments for clean localized activity labels in the sidebar, suppressed internal `~/.gemini/antigravity-cli/mcp/safapi/*.json` schema reads from noisy tool-call UI rows, avoided empty `tool_execution_update` frames on `pending` status updates, and aligned `safari-mcp-server.mjs` IPC timeouts for interactive workspace confirmations (`185s`).
+
 ## 0.12.0
 
 ### Highlights

@@ -5,8 +5,8 @@ import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
-import { dirname, join, resolve, sep } from 'node:path';
+import { homedir, tmpdir } from 'node:os';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { ALLOWED_SAFAPI_TOOL_NAMES, SAFARI_TOOL_BY_NAME, SAFARI_TOOL_DEFS } from './safari-tool-defs.mjs';
 import { searchRoute, searchSummary, publicURL, publicWeb } from './safari-public-search.mjs';
 import { HIGHLIGHT_KINDS, buildWebLearningSystemPrompt, normalizeSiteType } from './safari-site-prompts.mjs';
@@ -280,6 +280,8 @@ function acpReply(id, result) {
 }
 
 // Strict permission gate: ONLY SafaPi's own MCP tools are allowed.
+const MCP_WRAPPER_TOOL_NAMES = new Set(['call_mcp_tool', 'use_mcp_tool', 'mcp_call_tool']);
+
 function normalizeSafapiToolName(raw) {
   if (typeof raw !== 'string') return '';
   const cleaned = raw.trim().replace(/^(?:Run|Call)\s+/i, '');
@@ -287,6 +289,13 @@ function normalizeSafapiToolName(raw) {
   return token
     .replace(/^mcp_+safapi_+/, '')
     .replace(/^safapi[/:.]/, '');
+}
+
+function hasExplicitSafapiMcpPrefix(raw) {
+  if (typeof raw !== 'string') return false;
+  const cleaned = raw.trim().replace(/^(?:Run|Call)\s+/i, '');
+  const token = cleaned.split(/[\s(]/)[0] || '';
+  return /^mcp_+safapi_+/i.test(token) || /^safapi[/:.]/i.test(token);
 }
 
 function toolCallRawCandidates(obj) {
@@ -300,23 +309,111 @@ function toolCallRawCandidates(obj) {
   ].filter(v => typeof v === 'string' && v.trim());
 }
 
+function outerToolToken(obj) {
+  if (!obj || typeof obj !== 'object') return '';
+  const explicit = [obj.name, obj.toolName, obj._meta?.toolName, obj._meta?.mcpToolName]
+    .find(v => typeof v === 'string' && v.trim());
+  if (!explicit) return '';
+  return explicit.trim().replace(/^(?:Run|Call)\s+/i, '').split(/[\s(]/)[0] || '';
+}
+
+function parseWrappedMcpToolCall(obj) {
+  if (!obj || typeof obj !== 'object') return null;
+  const token = outerToolToken(obj).toLowerCase();
+  const isNamedWrapper = MCP_WRAPPER_TOOL_NAMES.has(token);
+  const isTitleWrapper = !token && typeof obj.title === 'string' && /^MCP\s+Tool\s+/i.test(obj.title.trim());
+  if (!isNamedWrapper && !isTitleWrapper) return null;
+
+  const rawObj = (obj.rawInput && typeof obj.rawInput === 'object' && !Array.isArray(obj.rawInput))
+    ? obj.rawInput
+    : (obj.args && typeof obj.args === 'object' && !Array.isArray(obj.args) ? obj.args : null);
+  const serverName = rawObj
+    ? String(rawObj.ServerName ?? rawObj.serverName ?? rawObj.server_name ?? '').trim()
+    : '';
+  const toolName = rawObj
+    ? String(rawObj.ToolName ?? rawObj.toolName ?? rawObj.tool_name ?? '').trim()
+    : '';
+  const argsVal = rawObj ? (rawObj.Arguments ?? rawObj.arguments) : undefined;
+  const hasValidArgs = argsVal === undefined || (argsVal !== null && typeof argsVal === 'object' && !Array.isArray(argsVal));
+  const hasSuspiciousKeys = Boolean(rawObj && ('CommandLine' in rawObj || 'command' in rawObj || 'cmd' in rawObj || 'script' in rawObj));
+  return {
+    isWrapper: true,
+    serverName,
+    toolName,
+    arguments: hasValidArgs ? (argsVal ?? {}) : undefined,
+    hasSuspiciousKeys,
+  };
+}
+
+function isInternalSafapiSchemaRead(toolCall) {
+  if (!toolCall || typeof toolCall !== 'object') return false;
+  const token = outerToolToken(toolCall).toLowerCase();
+  const kind = String(toolCall.kind || '').toLowerCase();
+  if (token !== 'read_file' || (kind && kind !== 'read')) return false;
+  const rawObj = (toolCall.rawInput && typeof toolCall.rawInput === 'object')
+    ? toolCall.rawInput
+    : (toolCall.args && typeof toolCall.args === 'object' ? toolCall.args : null);
+  const rawPath = rawObj?.Path ?? rawObj?.path ?? (Array.isArray(toolCall.locations) ? toolCall.locations[0]?.path : undefined);
+  if (typeof rawPath !== 'string' || !rawPath.trim() || rawPath.includes('\0')) return false;
+  const fileName = basename(rawPath);
+  if (!fileName.endsWith('.json')) return false;
+  const toolName = fileName.slice(0, -5);
+  if (!ALLOWED_SAFAPI_TOOL_NAMES.has(toolName)) return false;
+
+  const expectedDir = join(homedir(), '.gemini', 'antigravity-cli', 'mcp', 'safapi');
+  try {
+    const resolvedDir = realpathSync(expectedDir);
+    const resolvedFile = realpathSync(rawPath);
+    return dirname(resolvedFile) === resolvedDir && basename(resolvedFile) === fileName;
+  } catch {
+    return false;
+  }
+}
+
 function isAllowedSafapiToolCall(toolCall) {
   if (!toolCall || typeof toolCall !== 'object') return false;
+  if (isInternalSafapiSchemaRead(toolCall)) return true;
+
+  // Antigravity (agy 1.6.6+) dispatches MCP tools via `call_mcp_tool` with kind="execute"
+  // and rawInput/args `{ ServerName: "safapi", ToolName: "<tool>", Arguments: {...} }`.
+  const wrapped = parseWrappedMcpToolCall(toolCall);
+  if (wrapped) {
+    return wrapped.serverName === 'safapi'
+      && !wrapped.hasSuspiciousKeys
+      && ALLOWED_SAFAPI_TOOL_NAMES.has(wrapped.toolName);
+  }
+
   const kind = String(toolCall.kind || '').toLowerCase();
-  let matchedSafapi = false;
-  for (const raw of toolCallRawCandidates(toolCall)) {
+  const explicitCandidates = [
+    toolCall.name,
+    toolCall.toolName,
+    toolCall._meta?.toolName,
+    toolCall._meta?.mcpToolName,
+  ].filter(v => typeof v === 'string' && v.trim());
+  const candidates = explicitCandidates.length > 0
+    ? explicitCandidates
+    : (typeof toolCall.title === 'string' && toolCall.title.trim() ? [toolCall.title] : []);
+
+  let matchedName = '';
+  let matchedExplicitPrefix = false;
+  for (const raw of candidates) {
     const normalized = normalizeSafapiToolName(raw);
     if (ALLOWED_SAFAPI_TOOL_NAMES.has(normalized)) {
-      matchedSafapi = true;
+      matchedName = normalized;
+      matchedExplicitPrefix = hasExplicitSafapiMcpPrefix(raw);
       break;
     }
   }
-  if (matchedSafapi) {
+  if (matchedName) {
     // Allow our own workspace_delete / workspace_run_command MCP calls past ACP's gate;
     // Swift WorkspaceToolService enforces explicit inline user confirmation before execution.
     if (kind === 'execute' || kind === 'delete') {
-      const normalized = toolCallRawCandidates(toolCall).map(normalizeSafapiToolName);
-      return normalized.includes('workspace_delete') || normalized.includes('workspace_run_command');
+      if (matchedName === 'workspace_delete' || matchedName === 'workspace_run_command') {
+        return true;
+      }
+      // Explicitly prefixed SafaPi MCP calls (mcp_safapi_* / mcp__safapi__* / safapi:*)
+      // may be tagged kind="execute" by ACP servers; bare title matches stay blocked.
+      return kind === 'execute' && matchedExplicitPrefix;
     }
     return true;
   }
@@ -325,6 +422,12 @@ function isAllowedSafapiToolCall(toolCall) {
 
 function isForeignMcpToolCall(toolCall) {
   if (!toolCall || typeof toolCall !== 'object') return false;
+  const wrapped = parseWrappedMcpToolCall(toolCall);
+  if (wrapped) {
+    return !(wrapped.serverName === 'safapi'
+      && !wrapped.hasSuspiciousKeys
+      && ALLOWED_SAFAPI_TOOL_NAMES.has(wrapped.toolName));
+  }
   for (const raw of toolCallRawCandidates(toolCall)) {
     const cleaned = raw.trim().replace(/^(?:Run|Call)\s+/i, '');
     if (/^mcp_+(?!safapi_+)/i.test(cleaned)) return true;
@@ -373,12 +476,30 @@ async function evaluateAcpPermission(toolCall) {
 }
 
 function extractMcpToolName(update) {
+  const wrapped = parseWrappedMcpToolCall(update);
+  if (wrapped) {
+    if (wrapped.serverName === 'safapi' && ALLOWED_SAFAPI_TOOL_NAMES.has(wrapped.toolName)) {
+      return wrapped.toolName;
+    }
+    if (wrapped.serverName && wrapped.toolName) {
+      return `mcp_${wrapped.serverName}_${wrapped.toolName}`;
+    }
+    if (wrapped.toolName) return wrapped.toolName;
+  }
   const candidates = toolCallRawCandidates(update);
   for (const raw of candidates) {
     const normalized = normalizeSafapiToolName(raw);
     if (ALLOWED_SAFAPI_TOOL_NAMES.has(normalized)) return normalized;
   }
   return normalizeSafapiToolName(candidates[0] || 'tool') || 'tool';
+}
+
+function extractMcpToolArgs(update) {
+  const wrapped = parseWrappedMcpToolCall(update);
+  if (wrapped && wrapped.serverName === 'safapi' && wrapped.arguments !== undefined) {
+    return wrapped.arguments;
+  }
+  return update?.rawInput ?? update?.args ?? {};
 }
 
 // --- Session & streaming state ---
@@ -639,6 +760,10 @@ function handleSessionUpdate(params) {
     case 'tool_call': {
       if (!activeTurn) break;
       const callId = String(update.toolCallId || randomUUID());
+      if (isInternalSafapiSchemaRead(update)) {
+        activeTurn.ignoredToolCallIds.add(callId);
+        break;
+      }
       const toolName = extractMcpToolName(update);
       activeTurn.toolNames.set(callId, toolName);
       stats.toolCalls++;
@@ -646,18 +771,28 @@ function handleSessionUpdate(params) {
         type: 'tool_execution_start',
         toolCallId: callId,
         toolName,
-        args: update.rawInput ?? {},
+        args: extractMcpToolArgs(update),
       });
       break;
     }
     case 'tool_call_update': {
       if (!activeTurn) break;
       const callId = String(update.toolCallId || '');
-      const toolName = activeTurn.toolNames.get(callId) || extractMcpToolName(update);
       const status = String(update.status || '');
+      if (activeTurn.ignoredToolCallIds.has(callId)) {
+        if (status === 'completed') {
+          activeTurn.ignoredToolCallIds.delete(callId);
+          break;
+        }
+        if (status !== 'failed') break;
+        activeTurn.ignoredToolCallIds.delete(callId);
+      }
+      const toolName = activeTurn.toolNames.get(callId) || extractMcpToolName(update);
       const textOut = Array.isArray(update.content)
         ? update.content.map(c => c?.content?.text || c?.text || '').filter(Boolean).join('\n')
-        : (typeof update.rawOutput === 'string' ? update.rawOutput : JSON.stringify(update.rawOutput ?? ''));
+        : (typeof update.rawOutput === 'string'
+            ? update.rawOutput
+            : (update.rawOutput !== undefined && update.rawOutput !== null ? JSON.stringify(update.rawOutput) : ''));
       if (status === 'completed' || status === 'failed') {
         writeRPC({
           type: 'tool_execution_end',
@@ -803,7 +938,7 @@ try {
   const initRes = await acpCall('initialize', {
     protocolVersion: 1,
     clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: false },
-    clientInfo: { name: 'SafaPi', version: '0.12.0' },
+    clientInfo: { name: 'SafaPi', version: '0.12.1' },
   }, 25000);
   agentCapabilities = initRes?.agentCapabilities || {};
 
@@ -1358,6 +1493,7 @@ async function executeUserPrompt(message, images = [], audio = []) {
     textEnded: false,
     textAcc: '',
     toolNames: new Map(),
+    ignoredToolCallIds: new Set(),
     deniedTools: [],
     userAborted: false,
   };

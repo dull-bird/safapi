@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/dull-bird/safapi/releases/download/v0.12.0/SafaPi-0.12.0-universal.dmg"><strong>Download macOS DMG (v0.12.0)</strong></a> ·
+  <a href="https://github.com/dull-bird/safapi/releases/download/v0.12.1/SafaPi-0.12.1-universal.dmg"><strong>Download macOS DMG (v0.12.1)</strong></a> ·
   <a href="https://dull-bird.github.io/safapi/">Homepage</a> ·
   <a href="README.zh-CN.md">简体中文</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
@@ -101,8 +101,9 @@ Ordinary users shouldn't have to know what "A2UI" is or ask for UI components by
 
 ---
 
-## Highlights in v0.12.0
+## Highlights in v0.12.1
 
+- **Antigravity (`agy` 1.6.6+) `call_mcp_tool` Compatibility**: Supports Antigravity's deferred `call_mcp_tool` MCP dispatch (`ServerName: "safapi"` + allowlisted SafaPi tools) with clean tool-name/argument unwrapping while keeping foreign MCP servers, unknown tools, and spoofed shell calls strictly fail-closed.
 - **Smart Context Continuation & Cross-Tab Pinning**: Clicking links or buttons from an active conversation into newly opened adjacent tabs or following links within the same tab now preserves your conversation context automatically — with one-click **Split New** to separate anytime, a **Pin** toggle to lock one conversation across arbitrary Safari tabs, and clean isolation when switching to unrelated pre-existing tabs.
 - **Lightweight Session Bookmark Strip**: A compact single-row bookmark strip keeps pinned and recent site conversations right at your fingertips as scannable website favicons (expanding the active thread with its short name and linked-tab count). Clicking a bookmark switches the sidebar gently without stealing Safari focus, with one-click **Include Page** to merge the live tab into that thread or **Open Page** to jump Safari back.
 - **Privacy-Safe Website Favicons Everywhere**: Host-keyed `SiteIconStore` with `0600` local 64×64 PNG caching (memory-only in ephemeral mode), page-declared HTTPS raster icon support, safe same-site redirects, and high-contrast monogram fallbacks — with zero third-party lookup services, zero cookies, and crisp site icons across the bookmark strip, header, history, reading card, and tabs list.
@@ -139,7 +140,7 @@ Bring the subscriptions or API credentials you already run in terminal. Configur
 
 ## Fail-Closed Security Boundaries
 
-- **Never** passes `--dangerously-skip-permissions` to ACP subprocesses. JSON-RPC `session/request_permission` allows SafaPi's scoped `mcp_safapi_*` / `mcp__safapi__*` tools, allows bounded in-workspace read/write only when a user explicitly binds a folder, and routes execute/delete tool calls to inline user confirmation.
+- **Never** passes `--dangerously-skip-permissions` to ACP subprocesses. JSON-RPC `session/request_permission` allows only SafaPi's scoped `mcp_safapi_*` / `mcp__safapi__*` tools and verified `call_mcp_tool` calls targeting `ServerName: "safapi"`, allows bounded in-workspace read/write only when a user explicitly binds a folder, and routes execute/delete tool calls to inline user confirmation.
 - **Zero local filesystem or shell access in unbound chats** (apart from read-only access to the active scope's staged attachments); even inside an explicitly **bound** workspace folder, POSIX `realpath`/`lstat` containment blocks traversal and escaping symlinks, `workspace_delete` (Trash) and `workspace_run_command` always require inline confirmation, and no arbitrary JavaScript executes outside bounded DOM tools gated by **Ask Only** / **Browser Control**.
 - **Never** auto-submits non-search forms, clicks Send on email/chat, clicks purchase/payment/delete/terminate controls, writes to password/OTP/card inputs, or closes personal browser tabs.
 - **Never** mutates your global `~/.pi/agent/settings.json` or `~/.pi/agent/auth.json`.
@@ -151,7 +152,7 @@ Bring the subscriptions or API credentials you already run in terminal. Configur
 
 ### Option 1: Install Universal DMG (macOS 14+, Apple Silicon & Intel)
 
-1. Download [**SafaPi-0.12.0-universal.dmg**](https://github.com/dull-bird/safapi/releases/download/v0.12.0/SafaPi-0.12.0-universal.dmg) from [Releases](https://github.com/dull-bird/safapi/releases/tag/v0.12.0).
+1. Download [**SafaPi-0.12.1-universal.dmg**](https://github.com/dull-bird/safapi/releases/download/v0.12.1/SafaPi-0.12.1-universal.dmg) from [Releases](https://github.com/dull-bird/safapi/releases/tag/v0.12.1).
 2. Drag `SafaPi.app` into `/Applications`.
 3. Public open-source builds are strictly **ad-hoc signed** (`Signature=adhoc`) without Apple notarization — clear the macOS quarantine attribute once in Terminal before first launch:
 
@@ -200,7 +201,7 @@ python3 -m unittest discover -s Tests/Packaging -p 'test_*.py'
 
 # Build ad-hoc public universal DMG and verify payload
 SIGN_IDENTITY=- ./scripts/package-dmg.sh
-python3 scripts/check-dmg.py dist/SafaPi-0.12.0-universal.dmg
+python3 scripts/check-dmg.py dist/SafaPi-0.12.1-universal.dmg
 dist/SafaPi.app/Contents/MacOS/SafaPi --self-test
 ```
 

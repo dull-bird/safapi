@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/dull-bird/safapi/releases/download/v0.12.0/SafaPi-0.12.0-universal.dmg"><strong>下载 macOS 通用版 DMG (v0.12.0)</strong></a> ·
+  <a href="https://github.com/dull-bird/safapi/releases/download/v0.12.1/SafaPi-0.12.1-universal.dmg"><strong>下载 macOS 通用版 DMG (v0.12.1)</strong></a> ·
   <a href="https://dull-bird.github.io/safapi/">官网主页</a> ·
   <a href="README.md">English</a> ·
   <a href="CHANGELOG.md">更新日志</a> ·
@@ -101,8 +101,9 @@
 
 ---
 
-## v0.12.0 核心升级
+## v0.12.1 核心升级
 
+- **兼容 Antigravity (`agy` 1.6.6+) `call_mcp_tool` 调度协议**：修复新版 `agy` 通过 `call_mcp_tool`（`kind: "execute"`, `ServerName: "safapi"`）调用浏览器操控、页面检查、标重点、翻译与搜索工具时被 ACP 权限门禁误拦截的问题，自动解包工具名与参数以显示准确中文状态，同时继续对外部 MCP 服务、未知工具与伪造命令保持 fail-closed 拦截。
 - **智能上下文延续与跨标签固定对话**：从已有对话的网页点按钮/链接弹出新标签页，或在同一标签页内顺着点击链接跳页时，自动延续当前上下文（顶部提供一键**「拆为新对话」**随时拆分）；切到无关的已有标签页时正常切换防串台，并可随时点击左上角**「固定对话」**图钉，在多个 Safari 标签页之间带着同一段上下文持续问答。
 - **顶部轻量「会话书签条」**：新增单行轻量图标书签条，当前会话展开显示网站图标与短名（含多页共享计数），置顶书签与最近历史会话以清爽的网站小图标常驻手边（悬停查看完整标题与站点）。轻点书签仅切换侧栏对话、不强行抢切 Safari 标签，并同步提供一键**「并入当前页」**与**「切到原网页」**。
 - **全界面隐私安全网站 Favicon**：新增按域名本机 `0600` 轻缓存（临时会话模式不写盘）的 `SiteIconStore`，支持页面声明的 HTTPS 光栅图标、安全同站点跳转与高对比度站点首字母兜底（始终不调用第三方图标查询接口、不带 Cookie/Referer、跳过敏感页），并将清晰网站图标覆盖至书签条、对话栏、阅读卡片、历史记录与标签页列表。
@@ -139,7 +140,7 @@
 
 ## Fail-Closed 安全边界（明确不做）
 
-- **绝不**向 ACP 子进程传递 `--dangerously-skip-permissions`。`session/request_permission` 仅放行 `mcp_safapi_*` / `mcp__safapi__*` 工具，且仅在用户显式绑定文件夹后允许受工作区边界约束的读写，同时将命令执行与删除请求统一交由宿主内联确认。
+- **绝不**向 ACP 子进程传递 `--dangerously-skip-permissions`。`session/request_permission` 仅放行 `mcp_safapi_*` / `mcp__safapi__*` 与经校验的 `call_mcp_tool`（严格限定 `ServerName: "safapi"` 且在白名单内），且仅在用户显式绑定文件夹后允许受工作区边界约束的读写，同时将命令执行与删除请求统一交由宿主内联确认。
 - **未绑定工作区时本地文件系统与命令权限为零**（仅允许只读当前作用域的暂存附件）；即便显式绑定本地文件夹，所有路径仍经 POSIX `realpath`/`lstat` 防穿越与防软链接逃逸校验，移入废纸篓与执行命令始终需内联人工确认，且绝不注入任意 JS。
 - **绝不**点击付款/下单/充值/删除/销毁按钮、绝不自动提交非搜索表单或发送邮件、绝不向密码 / 验证码 / 银行卡输入框填值，也不会私自关闭个人标签页。
 - **绝不**改写你的全局 `~/.pi/agent/settings.json`、`auth.json` 或系统级 `npm -g` 环境。
@@ -151,7 +152,7 @@
 
 ### 方式一：下载通用版 DMG（macOS 14+，兼容 Apple Silicon 与 Intel）
 
-1. 在 [GitHub Releases (v0.12.0)](https://github.com/dull-bird/safapi/releases/tag/v0.12.0) 下载 [**SafaPi-0.12.0-universal.dmg**](https://github.com/dull-bird/safapi/releases/download/v0.12.0/SafaPi-0.12.0-universal.dmg)。
+1. 在 [GitHub Releases (v0.12.1)](https://github.com/dull-bird/safapi/releases/tag/v0.12.1) 下载 [**SafaPi-0.12.1-universal.dmg**](https://github.com/dull-bird/safapi/releases/download/v0.12.1/SafaPi-0.12.1-universal.dmg)。
 2. 将 `SafaPi.app` 拖入`应用程序`（`/Applications`）。
 3. 公开开源 DMG 采用纯 **ad-hoc 匿名签名**（未经 Apple 公证），首次打开前请在终端执行一次清除隔离属性即可：
 

@@ -21,13 +21,14 @@ const callBridgeSocket = (name, toolArgs) =>
     const conn = createConnection(socketPath);
     let buf = '';
     let settled = false;
+    const timeoutMs = (name === 'workspace_delete' || name === 'workspace_run_command') ? 185000 : 28000;
     const timer = setTimeout(() => {
       if (!settled) {
         settled = true;
         conn.destroy();
         reject(new Error('SafaPi bridge request timed out'));
       }
-    }, 28000);
+    }, timeoutMs);
     conn.on('connect', () => {
       conn.write(JSON.stringify({ token, name, arguments: toolArgs || {} }) + '\n');
     });
