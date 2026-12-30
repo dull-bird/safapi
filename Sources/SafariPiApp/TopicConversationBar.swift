@@ -13,10 +13,26 @@ struct TopicConversationBar: View {
     @AppStorage(AppLanguage.defaultsKey) private var appLanguageRaw = AppLanguage.zhHans.rawValue
     private var lang: ResolvedAppLanguage { AppLanguage.from(raw: appLanguageRaw).resolved() }
 
-    private var barIcon: String {
-        if workspace.isViewingHistoricalOverride { return "clock.arrow.circlepath" }
-        if workspace.activeNativeTabGroup != nil { return "rectangle.stack" }
-        return "bubble.left.and.text.bubble.right"
+    private var leadingIconKind: SiteIconKind {
+        if workspace.isViewingHistoricalOverride {
+            if let rec = backend.conversations.record(for: backend.displayedConversationScope, ephemeral: backend.archiveIsEphemeral) {
+                if let group = rec.nativeTabGroup, !group.isEmpty { return .tabGroup }
+                if (rec.siteHost?.isEmpty == false) || (rec.pageURL?.isEmpty == false) {
+                    return .web(host: rec.siteHost, pageURL: rec.pageURL, fallbackTitle: rec.title)
+                }
+            }
+            return .standalone
+        }
+        if workspace.activeNativeTabGroup != nil { return .tabGroup }
+        if workspace.isContextPinned,
+           let rec = backend.conversations.record(for: workspace.scopeID, ephemeral: backend.archiveIsEphemeral),
+           (rec.siteHost?.isEmpty == false) || (rec.pageURL?.isEmpty == false) {
+            return .web(host: rec.siteHost, pageURL: rec.pageURL, fallbackTitle: rec.title)
+        }
+        if let tab = tabs.registry.activeTab {
+            return .web(host: tab.host, pageURL: tab.url, fallbackTitle: tab.title)
+        }
+        return .standalone
     }
 
     private var displayTitle: String {
@@ -36,13 +52,32 @@ struct TopicConversationBar: View {
     }
 
     var body: some View {
+        let linkedCount = workspace.linkedTabCount(in: tabs.registry)
+        let isAutoContinued = workspace.isAutoContinuedOnCurrentTab(url: tabs.registry.activeTab?.url)
+        let activeTab = (!workspace.isViewingHistoricalOverride && !workspace.isContextPinned) ? tabs.registry.activeTab : nil
+        let allowLiveProbe = activeTab.map(tabs.permitsWebsiteIcon) ?? false
+        let liveOverrideImage: NSImage? = (allowLiveProbe && tabs.websiteIcon.pageURL == activeTab?.url) ? tabs.websiteIcon.image : nil
+        let liveOverrideBackdrop: WebsiteIconBackdrop = liveOverrideImage != nil ? tabs.websiteIcon.backdrop : .none
+
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
-                Label(displayTitle, systemImage: barIcon)
-                    .safapiFont(.body, weight: .medium)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .help(contextHelpText)
+                HStack(spacing: 5) {
+                    SiteIconBadge(
+                        store: tabs.siteIcons,
+                        kind: leadingIconKind,
+                        size: 15,
+                        overrideImage: liveOverrideImage,
+                        overrideBackdrop: liveOverrideBackdrop,
+                        activeTab: activeTab,
+                        bridge: tabs.pageObservationBridge,
+                        allowPageProbe: allowLiveProbe
+                    )
+                    Text(displayTitle)
+                        .safapiFont(.body, weight: .medium)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .help(contextHelpText)
 
                 Spacer(minLength: 4)
 
@@ -52,6 +87,12 @@ struct TopicConversationBar: View {
                     }
                     .controlSize(.small)
                     .help(L10n.t("切回当前 Safari 网页或标签页组对应的会话", "Return to the active Safari page or tab group", lang))
+                } else if workspace.isContextPinned {
+                    Button(L10n.t("恢复跟随", "Resume Auto", lang)) {
+                        workspace.setContextPinned(false, registry: tabs.registry)
+                    }
+                    .controlSize(.small)
+                    .help(L10n.t("取消固定，恢复随 Safari 标签页切换对话", "Unpin chat and resume following Safari tabs", lang))
                 }
 
                 Button {
@@ -80,8 +121,15 @@ struct TopicConversationBar: View {
             HStack(spacing: 6) {
                 Text(contextBoundaryText)
                     .safapiFont(.small)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(workspace.isContextPinned || isAutoContinued ? SafaPiTheme.accent : .secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if !workspace.isViewingHistoricalOverride && !workspace.isContextPinned && workspace.activeNativeTabGroup == nil && (isAutoContinued || linkedCount > 1) {
+                    Button(L10n.t("拆为新对话", "Split New", lang)) {
+                        workspace.splitCurrentTabIntoNewConversation(registry: tabs.registry)
+                    }
+                    .controlSize(.mini)
+                    .help(L10n.t("将当前网页从衔接对话中拆出，单独开启新会话", "Detach this page from the continued thread into a fresh chat", lang))
+                }
                 Spacer(minLength: 4)
                 workspaceFolderMenu
             }
@@ -146,13 +194,28 @@ struct TopicConversationBar: View {
     }
 
     private var contextBoundaryText: String {
+        if workspace.isContextPinned {
+            return L10n.t("已固定当前对话，跨标签保持上下文", "Chat pinned across Safari tabs", lang)
+        }
         if workspace.isViewingHistoricalOverride {
             return L10n.t("正在看历史记录", "Viewing past chat", lang)
+        }
+        if let cont = workspace.autoContinuation, workspace.isAutoContinuedOnCurrentTab(url: tabs.registry.activeTab?.url) {
+            let source = cont.fromHost.isEmpty ? String(cont.fromTitle.prefix(18)) : cont.fromHost
+            let count = workspace.linkedTabCount(in: tabs.registry)
+            if count > 1 {
+                return L10n.t("已衔接自 \(source)（\(count) 页共享）", "Continued from \(source) (\(count) tabs)", lang)
+            }
+            return L10n.t("已衔接自 \(source)", "Continued from \(source)", lang)
         }
         if workspace.activeNativeTabGroup != nil {
             return L10n.t("同组标签共享对话", "Shared across this Tab Group", lang)
         }
         if tabs.registry.activeTab != nil {
+            let count = workspace.linkedTabCount(in: tabs.registry)
+            if count > 1 {
+                return L10n.t("多页共享对话（\(count) 页）", "Shared across \(count) linked tabs", lang)
+            }
             return L10n.t("本页专属对话", "Chat for this page", lang)
         }
         return L10n.t("自由对话", "Standalone chat", lang)
@@ -161,8 +224,15 @@ struct TopicConversationBar: View {
     private var contextHelpText: String {
         if workspace.isViewingHistoricalOverride {
             return L10n.t(
-                "当前正在看一条历史记录；切到别的网页或点“回到当前页”就能恢复同步。",
-                "Viewing a saved thread; switch tabs or click Current Page to resume syncing.",
+                "当前正在看一条历史记录；可点“并入当前页”带着这段上下文继续聊当前网页，或点“回到当前页”恢复同步。",
+                "Viewing a saved thread; click Include Page to continue this chat on the active webpage, or Current Page to resume syncing.",
+                lang
+            )
+        }
+        if workspace.isContextPinned {
+            return L10n.t(
+                "已固定当前对话，在 Safari 中切换任何标签页都不会带走上下文；发送问题时会结合当前前台网页继续作答。",
+                "This chat is pinned across Safari tab switches; prompts continue this thread with the active webpage.",
                 lang
             )
         }
@@ -174,8 +244,8 @@ struct TopicConversationBar: View {
             )
         }
         return L10n.t(
-            "每个网页会自动保留各自对应的聊天记录，也可以随时按 ⌘N 或点右上角按钮另开一段。",
-            "Each webpage keeps its own thread; press ⌘N or click the top-right New button anytime to start fresh.",
+            "从已有对话的网页点开新标签或在同页跳转会自动衔接上下文，也可以随时点“拆为新对话”或按 ⌘N 另开一段。",
+            "Links opened or followed from an active chat continue context automatically; click Split New or press ⌘N anytime to separate.",
             lang
         )
     }

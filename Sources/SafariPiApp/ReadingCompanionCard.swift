@@ -6,6 +6,8 @@ struct ReadingCompanionCard: View {
     let tab: TrackedTabInfo?
     @ObservedObject var icon: WebsiteIconLoader
     let permitsIcon: @MainActor (TrackedTabInfo) -> Bool
+    var siteIcons: SiteIconStore? = nil
+    var bridge: (any ReadingObservationBridge)? = nil
     var onRetry: () -> Void = {}
     @AppStorage(AppLanguage.defaultsKey) private var appLanguageRaw = AppLanguage.zhHans.rawValue
     private var lang: ResolvedAppLanguage { AppLanguage.from(raw: appLanguageRaw).resolved() }
@@ -34,6 +36,15 @@ struct ReadingCompanionCard: View {
                     Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
                       .overlay(RoundedRectangle(cornerRadius: 3.5, style: .continuous).stroke(Color.primary.opacity(0.10), lineWidth: 0.5))
                   }
+                } else if let siteIcons {
+                  SiteIconBadge(
+                    store: siteIcons,
+                    kind: .web(host: tab.host, pageURL: tab.url, fallbackTitle: tab.title),
+                    size: 16,
+                    activeTab: tab,
+                    bridge: bridge,
+                    allowPageProbe: iconAllowed
+                  )
                 } else { Image(systemName: "globe").foregroundStyle(.secondary) }
               }
               .frame(width: 16, height: 16).clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous)).accessibilityHidden(true)

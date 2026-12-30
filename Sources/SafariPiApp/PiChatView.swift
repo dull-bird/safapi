@@ -47,6 +47,15 @@ struct PiChatView: View {
             piControlBar
             Divider()
 
+            SessionBookmarkStrip(
+                archive: piBackend.conversations,
+                workspace: tabMonitor.workspace,
+                backend: piBackend,
+                tabs: tabMonitor,
+                siteIcons: tabMonitor.siteIcons
+            )
+            Divider()
+
             TopicConversationBar(
                 workspace: tabMonitor.workspace,
                 backend: piBackend,
@@ -55,22 +64,52 @@ struct PiChatView: View {
                 onNewConversation: onNewConversation
             )
             if tabMonitor.workspace.isViewingHistoricalOverride {
-                HStack(spacing: 7) {
+                let histRecord = piBackend.conversations.record(
+                    for: piBackend.displayedConversationScope,
+                    ephemeral: piBackend.archiveIsEphemeral
+                )
+                HStack(spacing: 6) {
                     Image(systemName: "clock.arrow.circlepath")
                         .foregroundStyle(.secondary)
-                        .font(.system(size: 12))
-                    Text(L10n.t("正在浏览已保存的历史对话，未自动附带当前网页正文", "Viewing archived chat; active Safari page content is isolated", lang))
+                        .font(.system(size: 11.5))
+                    Text(L10n.t("已隔离当前 Safari 网页", "Active Safari page isolated", lang))
                         .safapiFont(.small)
                         .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                    Spacer(minLength: 0)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if tabMonitor.registry.activeTab != nil && tabMonitor.workspace.activeNativeTabGroup == nil {
+                        Button {
+                            tabMonitor.workspace.attachCurrentTabToDisplayedConversation(registry: tabMonitor.registry)
+                        } label: {
+                            Label(L10n.t("并入当前页", "Include Page", lang), systemImage: "link.badge.plus")
+                        }
+                        .controlSize(.mini)
+                        .help(L10n.t("把 Safari 当前打开的网页并入这段对话，带着历史上下文继续聊", "Attach the current Safari tab to this chat so you can keep talking with both", lang))
+                    }
+                    if let record = histRecord, let url = record.pageURL, SafariBrowserPolicy.publicWebURL(url) != nil {
+                        Button {
+                            Task { @MainActor in
+                                await tabMonitor.openOrFocusConversation(record: record)
+                            }
+                        } label: {
+                            Label(L10n.t("切到原网页", "Open Page", lang), systemImage: "safari")
+                        }
+                        .controlSize(.mini)
+                        .help(L10n.t("在 Safari 中切换到这段对话对应的原网页标签（若已关闭则重新打开）", "Focus or reopen this chat's source tab in Safari", lang))
+                    }
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                .padding(.vertical, 5)
             } else {
-                ReadingCompanionCard(companion: tabMonitor.companion, tab: tabMonitor.registry.activeTab,
-                                     icon: tabMonitor.websiteIcon, permitsIcon: tabMonitor.permitsWebsiteIcon,
-                                     onRetry: { Task { await tabMonitor.retryCurrentPage() } })
+                ReadingCompanionCard(
+                    companion: tabMonitor.companion,
+                    tab: tabMonitor.registry.activeTab,
+                    icon: tabMonitor.websiteIcon,
+                    permitsIcon: tabMonitor.permitsWebsiteIcon,
+                    siteIcons: tabMonitor.siteIcons,
+                    bridge: safariBridge,
+                    onRetry: { Task { await tabMonitor.retryCurrentPage() } }
+                )
             }
             VideoCompanionView(
                 companion: tabMonitor.companion,

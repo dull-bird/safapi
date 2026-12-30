@@ -15,6 +15,38 @@
     }
     return JSON.stringify({url:location.href, icons});
   }
+  if (request.operation === 'favicon_candidates') {
+    // Head metadata only: collects declared HTTPS raster icon links (including site CDNs & apple-touch-icon) with zero network fetches.
+    const preferred = [];
+    const secondary = [];
+    const seen = new Set();
+    const links = document.head?.getElementsByTagName('link');
+    for (let i = 0; i < Math.min(links?.length || 0, 80); i++) {
+      const link = links[i];
+      if (preferred.length + secondary.length >= 16) break;
+      const rels = String(link.rel || '').toLowerCase().split(/\s+/);
+      const isAppleTouch = rels.includes('apple-touch-icon') || rels.includes('apple-touch-icon-precomposed');
+      const isIcon = rels.includes('icon') || rels.includes('fluid-icon') || isAppleTouch;
+      if (!isIcon) continue;
+      const rawHref = link.getAttribute('href');
+      if (!rawHref) continue;
+      try {
+        const url = new URL(rawHref, document.baseURI);
+        if (url.href.length > 2048 || url.protocol !== 'https:' || url.username || url.password) continue;
+        const lowerPath = url.pathname.toLowerCase();
+        if (lowerPath.endsWith('.svg')) continue;
+        const href = url.href;
+        if (seen.has(href)) continue;
+        seen.add(href);
+        if (url.origin === location.origin || isAppleTouch || /\.(png|ico|webp|jpe?g|gif)$/.test(lowerPath)) {
+          preferred.push(href);
+        } else {
+          secondary.push(href);
+        }
+      } catch {}
+    }
+    return JSON.stringify({url: location.href, icons: preferred.concat(secondary).slice(0, 16)});
+  }
   const key = '__safariPiPageV1';
   let state = window[key];
   if (!state || state.document !== document || state.schemaVersion !== 4) {

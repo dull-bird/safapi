@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/dull-bird/safapi/releases/download/v0.11.0/SafaPi-0.11.0-universal.dmg"><strong>下载 macOS 通用版 DMG (v0.11.0)</strong></a> ·
+  <a href="https://github.com/dull-bird/safapi/releases/download/v0.12.0/SafaPi-0.12.0-universal.dmg"><strong>下载 macOS 通用版 DMG (v0.12.0)</strong></a> ·
   <a href="https://dull-bird.github.io/safapi/">官网主页</a> ·
   <a href="README.md">English</a> ·
   <a href="CHANGELOG.md">更新日志</a> ·
@@ -101,8 +101,11 @@
 
 ---
 
-## v0.11.0 核心升级
+## v0.12.0 核心升级
 
+- **智能上下文延续与跨标签固定对话**：从已有对话的网页点按钮/链接弹出新标签页，或在同一标签页内顺着点击链接跳页时，自动延续当前上下文（顶部提供一键**「拆为新对话」**随时拆分）；切到无关的已有标签页时正常切换防串台，并可随时点击左上角**「固定对话」**图钉，在多个 Safari 标签页之间带着同一段上下文持续问答。
+- **顶部轻量「会话书签条」**：新增单行轻量图标书签条，当前会话展开显示网站图标与短名（含多页共享计数），置顶书签与最近历史会话以清爽的网站小图标常驻手边（悬停查看完整标题与站点）。轻点书签仅切换侧栏对话、不强行抢切 Safari 标签，并同步提供一键**「并入当前页」**与**「切到原网页」**。
+- **全界面隐私安全网站 Favicon**：新增按域名本机 `0600` 轻缓存（临时会话模式不写盘）的 `SiteIconStore`，支持页面声明的 HTTPS 光栅图标、安全同站点跳转与高对比度站点首字母兜底（始终不调用第三方图标查询接口、不带 Cookie/Referer、跳过敏感页），并将清晰网站图标覆盖至书签条、对话栏、阅读卡片、历史记录与标签页列表。
 - **微信读书网页版（`weread.qq.com`）本地 Vision OCR 与默认整章通读**：零额外系统权限、零扩展，直接调用 macOS 原生 Apple Vision（`VNRecognizeTextRequest`）本地识别 Canvas 书页文字与字级坐标（兼容深色/浅色主题与双栏/竖屏排版，遇跨域受保护插图优雅降级）；在默认「浏览操控」模式下，本章首次提问或点击**「通读本章」**即在当前章节边界内自动扫读整章（上限 20 屏 ≈ 40 页）并精准回到原页，整章常驻本机内存缓存，后续追问、总结与出题秒级响应。
 - **Canvas 书页原位标重点与翻页自动清除**：`safari_highlight_page` 与原文引用定位现已支持微信读书 Canvas 书页，按精确句子坐标渲染本机只读荧光笔底色、下划线、左右外侧页边标签与点击批注浮窗，绝不污染微信读书云端划线；翻页、切章或缩放窗口时基于画布像素指纹自动清除过期高亮。
 - **标签页绑定工作区与衍生 Tab 自动继承**：在对话栏即可为当前对话绑定本地文件夹（支持在 Finder 中显示、加入最近工作区、移出当前标签页与解绑），并支持跨重启持久化；Agent 打开、`Cmd+Click` 同窗相邻新建或同属原生标签页组的衍生标签页会自动继承该绑定。
@@ -148,7 +151,7 @@
 
 ### 方式一：下载通用版 DMG（macOS 14+，兼容 Apple Silicon 与 Intel）
 
-1. 在 [GitHub Releases (v0.11.0)](https://github.com/dull-bird/safapi/releases/tag/v0.11.0) 下载 [**SafaPi-0.11.0-universal.dmg**](https://github.com/dull-bird/safapi/releases/download/v0.11.0/SafaPi-0.11.0-universal.dmg)。
+1. 在 [GitHub Releases (v0.12.0)](https://github.com/dull-bird/safapi/releases/tag/v0.12.0) 下载 [**SafaPi-0.12.0-universal.dmg**](https://github.com/dull-bird/safapi/releases/download/v0.12.0/SafaPi-0.12.0-universal.dmg)。
 2. 将 `SafaPi.app` 拖入`应用程序`（`/Applications`）。
 3. 公开开源 DMG 采用纯 **ad-hoc 匿名签名**（未经 Apple 公证），首次打开前请在终端执行一次清除隔离属性即可：
 

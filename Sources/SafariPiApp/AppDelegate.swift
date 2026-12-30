@@ -51,6 +51,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             conversations: conversations
         )
         piBackend = PiRpcClient(preferences: preferences, conversations: conversations)
+        tabMonitor.hasLiveUserConversation = { [weak piBackend] scope in
+            guard let piBackend, piBackend.displayedConversationScope == scope else { return false }
+            return piBackend.displayedTranscript.entries.contains { $0.role == .user }
+        }
         piBackend.currentConversationContext = { [weak self] scope in
             guard let self else { return nil }
             return self.tabMonitor.workspace.contextHint(for: scope, registry: self.tabMonitor.registry)

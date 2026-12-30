@@ -27,6 +27,7 @@ enum WebsiteIconBackdrop: Equatable, Sendable { case none, light, dark }
     private(set) var failure: String?
     private let bridge: any ReadingObservationBridge
     private let fetch: @Sendable (URL) async throws -> Data
+    var onDecodedIcon: ((String, NSImage, WebsiteIconBackdrop) -> Void)?
     private var generation = UUID()
     private struct Cached { let image: NSImage?; let backdrop: WebsiteIconBackdrop; let date: Date; let failure: String? }
     private var cache: [URL: Cached] = [:]
@@ -48,7 +49,11 @@ enum WebsiteIconBackdrop: Equatable, Sendable { case none, light, dark }
             let candidates = Array((metadata["icons"] as? [String] ?? []).prefix(16))
             guard let url = candidates.lazy.compactMap({ WebsiteIconPolicy.resourceURL($0, pageURL: tab.url) }).first ?? WebsiteIconPolicy.resourceURL(nil, pageURL: tab.url) else { status = .unavailable; return }
             if let cached = cache[url], Date().timeIntervalSince(cached.date) < 600 {
-                image = cached.image; backdrop = image == nil ? .none : cached.backdrop; failure = cached.failure; status = image == nil ? .unavailable : .ready; return
+                image = cached.image; backdrop = image == nil ? .none : cached.backdrop; failure = cached.failure; status = image == nil ? .unavailable : .ready
+                if let img = cached.image {
+                    onDecodedIcon?(tab.url, img, cached.backdrop)
+                }
+                return
             }
             // One GET, no retry or alternate URL after an error. A negative result is cached too.
             var result: NSImage?, decodedBackdrop = WebsiteIconBackdrop.none, reason: String?
@@ -69,6 +74,9 @@ enum WebsiteIconBackdrop: Equatable, Sendable { case none, light, dark }
             if cache.count >= 32, cache[url] == nil, let oldest = cache.min(by: { $0.value.date < $1.value.date })?.key { cache.removeValue(forKey: oldest) }
             cache[url] = Cached(image: result, backdrop: decodedBackdrop, date: Date(), failure: reason)
             image = result; backdrop = decodedBackdrop; failure = reason; status = image == nil ? .unavailable : .ready
+            if let result {
+                onDecodedIcon?(tab.url, result, decodedBackdrop)
+            }
         } catch {
             if generation == token, !Task.isCancelled { status = .unavailable; failure = "metadata_unavailable" }
         }

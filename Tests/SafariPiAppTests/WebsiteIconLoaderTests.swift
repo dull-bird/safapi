@@ -119,4 +119,40 @@ private actor IconFetchFixture {
         loader.reset()
         #expect(loader.backdrop == .none)
     }
+
+    @Test func siteIconStorePersistsPNGThumbnailsSafelyAndHonorsEphemeralMode() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("safapi-icons-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let bridge = IconBridgeFixture()
+        let fetcher = IconFetchFixture(data: png(width: 16, height: 16, r: 0.2, g: 0.4, b: 0.8, a: 1))
+        let store = SiteIconStore(cacheDirectory: dir, isEphemeral: { false }, fetch: fetcher.fetch)
+        await store.ensureIcon(forHost: "example.com", pageURL: tab.url, activeTab: tab, bridge: bridge, allowPageProbe: true)
+        #expect(store.cachedIcon(forHost: "www.example.com") != nil)
+        #expect(bridge.requests == ["favicon_candidates"])
+        #expect((await fetcher.urls).count == 1)
+
+        // New instance loads straight from disk with 0600 permissions and zero network calls.
+        let diskFiles = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+        #expect(diskFiles.count == 1)
+        let attrs = try FileManager.default.attributesOfItem(atPath: diskFiles[0].path)
+        #expect((attrs[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+
+        let fetcher2 = IconFetchFixture(data: png(), fails: true)
+        let reloaded = SiteIconStore(cacheDirectory: dir, isEphemeral: { false }, fetch: fetcher2.fetch)
+        #expect(reloaded.cachedIcon(forHost: "example.com") != nil)
+        await reloaded.ensureIcon(forHost: "example.com")
+        #expect((await fetcher2.urls).isEmpty)
+
+        // Ephemeral store never writes to disk and skips sensitive hosts.
+        let ephDir = FileManager.default.temporaryDirectory.appendingPathComponent("safapi-icons-eph-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: ephDir) }
+        let ephFetcher = IconFetchFixture(data: png(width: 16, height: 16))
+        let ephStore = SiteIconStore(cacheDirectory: ephDir, isEphemeral: { true }, fetch: ephFetcher.fetch)
+        await ephStore.ensureIcon(forHost: "mail.google.com", pageURL: "https://mail.google.com/mail/u/0")
+        #expect((await ephFetcher.urls).isEmpty)
+        await ephStore.ensureIcon(forHost: "example.org", pageURL: "https://example.org/docs")
+        #expect(ephStore.cachedIcon(forHost: "example.org") != nil)
+        #expect(!FileManager.default.fileExists(atPath: ephDir.path))
+    }
 }

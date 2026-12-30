@@ -69,7 +69,9 @@ final class ProactiveLearningCoordinator {
     }
 
     func consider(settleSeconds: Double? = nil) {
-        guard !tabs.workspace.isViewingHistoricalOverride else {
+        guard !tabs.workspace.isViewingHistoricalOverride,
+              !tabs.workspace.isContextPinned,
+              !tabs.workspace.isAutoContinuedOnCurrentTab(url: tabs.registry.activeTab?.url) else {
             if backend.proactiveNonce == nil { tabs.companion.setProactiveStatus("") }
             return
         }

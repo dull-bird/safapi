@@ -111,9 +111,11 @@ struct SafariTabsView: View {
                                 tabMonitor.reopenClosedTab(closed)
                             } label: {
                                 HStack(spacing: 6) {
-                                    Image(systemName: "arrow.uturn.backward.circle")
-                                        .foregroundStyle(.secondary)
-                                        .font(.system(size: 11))
+                                    SiteIconBadge(
+                                        store: tabMonitor.siteIcons,
+                                        kind: .web(host: closed.host, pageURL: closed.url, fallbackTitle: closed.title),
+                                        size: 14
+                                    )
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(closed.title.isEmpty ? closed.host : closed.title)
                                             .safapiFont()
@@ -154,9 +156,18 @@ struct SafariTabsView: View {
                 tabMonitor.focusTab(tabId: tab.id)
             } label: {
                 HStack(spacing: 6) {
-                    Circle()
-                        .fill(isActive ? Color.accentColor : (isRelated ? Color.green : Color.secondary.opacity(0.35)))
-                        .frame(width: 6, height: 6)
+                    SiteIconBadge(
+                        store: tabMonitor.siteIcons,
+                        kind: .web(host: tab.host, pageURL: tab.url, fallbackTitle: tab.title),
+                        size: 16,
+                        activeTab: isActive ? tab : nil,
+                        bridge: isActive ? safariBridge : nil,
+                        allowPageProbe: isActive && tabMonitor.permitsWebsiteIcon(tab)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .stroke(isActive ? SafaPiTheme.accent : (isRelated ? Color.green.opacity(0.7) : Color.clear), lineWidth: isActive ? 1.25 : 0.9)
+                    )
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 4) {
                             Text(tab.title)

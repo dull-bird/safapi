@@ -95,8 +95,10 @@ final class SafariTabMonitor: ObservableObject {
     let workspace: TopicWorkspace
     let companion: ReadingCompanion
     let websiteIcon: WebsiteIconLoader
+    let siteIcons: SiteIconStore
     let extensionBridge: SafariExtensionBridge
     let sitePacks: SitePackManager
+    var hasLiveUserConversation: ((String) -> Bool)?
     var onPendingSelectionCaptured: ((SafariContextAttachment, PendingSelectionAction, [String: Double]?) -> Void)?
     func noteExtensionQuoteCaptured(routedToBackgroundScope: Bool) {
         let lang = preferences.resolvedLanguage
@@ -110,6 +112,7 @@ final class SafariTabMonitor: ObservableObject {
     func permitsWebsiteIcon(_ tab: TrackedTabInfo) -> Bool {
         automaticReadingPermitted && companion.allows(tab.url) && registry.activeTab?.id == tab.id && registry.activeTab?.url == tab.url
     }
+    var pageObservationBridge: any ReadingObservationBridge { bridge }
     private let bridge: AppleEventsSafariBridge
     private let tracker: SafariWindowTracker
     private let preferences: CompanionPreferences
@@ -190,6 +193,11 @@ final class SafariTabMonitor: ObservableObject {
         self.sitePacks = resolvedSitePacks
         self.companion.sitePacks = resolvedSitePacks
         self.websiteIcon = WebsiteIconLoader(bridge: bridge)
+        let iconStore = SiteIconStore(isEphemeral: { preferences.piEphemeralSession })
+        self.siteIcons = iconStore
+        self.websiteIcon.onDecodedIcon = { [weak iconStore] pageURL, image, backdrop in
+            iconStore?.store(image: image, backdrop: backdrop, forHost: URL(string: pageURL)?.host, pageURL: pageURL)
+        }
         self.extensionBridge = extensionBridge
         self.tracker = tracker
         self.preferences = preferences
@@ -207,29 +215,77 @@ final class SafariTabMonitor: ObservableObject {
         }
     }
 
-    private func inheritDerivedTabsIfNeeded(
+    private func hasActiveConversation(scopeID: String, hasWorkspace: Bool, sourceTab: TrackedTabInfo) -> Bool {
+        if hasWorkspace || workspace.topic(for: sourceTab) != nil {
+            return true
+        }
+        if hasLiveUserConversation?(scopeID) == true {
+            return true
+        }
+        return workspace.archive.hasSubstantiveUserConversation(
+            forScope: scopeID,
+            ephemeral: preferences.piEphemeralSession
+        )
+    }
+
+    func inheritContextContinuityIfNeeded(
         previousTabs: [TrackedTabInfo],
         previousActiveTab: TrackedTabInfo?,
         previousScope: String,
         previousHasWorkspace: Bool
     ) {
         guard workspace.activeNativeTabGroup == nil,
+              !workspace.isContextPinned,
+              !workspace.isViewingHistoricalOverride,
               let sourceTab = previousActiveTab,
-              previousHasWorkspace || workspace.topic(for: sourceTab) != nil else { return }
+              hasActiveConversation(scopeID: previousScope, hasWorkspace: previousHasWorkspace, sourceTab: sourceTab) else {
+            return
+        }
+
         let derived = DerivedTabDetector.detectNewDerivedTabs(
             previousTabs: previousTabs,
             previousActiveTab: sourceTab,
             currentTabs: registry.tabs,
             currentActiveTab: registry.activeTab
         )
-        for tab in derived {
+        if !derived.isEmpty {
+            for tab in derived {
+                let isCurrentActive = (tab.id == registry.activeTab?.id)
+                workspace.linkOpenedTab(
+                    sourceTab: sourceTab,
+                    sourceScope: previousScope,
+                    openedWindowID: tab.windowId,
+                    openedTabIndex: tab.tabIndex,
+                    openedURL: tab.url,
+                    registry: registry,
+                    continuationKind: isCurrentActive ? .derivedNewTab : nil
+                )
+            }
+            return
+        }
+
+        if let navigated = DerivedTabDetector.detectSameTabNavigation(
+            previousTabs: previousTabs,
+            previousActiveTab: sourceTab,
+            currentTabs: registry.tabs,
+            currentActiveTab: registry.activeTab
+        ) {
+            if let pageKey = WebConversationIdentity.identify(navigated.url)?.pageKey,
+               workspace.archive.hasDistinctSavedConversation(
+                   forPageKey: pageKey,
+                   excluding: previousScope,
+                   ephemeral: preferences.piEphemeralSession
+               ) {
+                return
+            }
             workspace.linkOpenedTab(
                 sourceTab: sourceTab,
                 sourceScope: previousScope,
-                openedWindowID: tab.windowId,
-                openedTabIndex: tab.tabIndex,
-                openedURL: tab.url,
-                registry: registry
+                openedWindowID: navigated.windowId,
+                openedTabIndex: navigated.tabIndex,
+                openedURL: navigated.url,
+                registry: registry,
+                continuationKind: .sameTabNavigation
             )
         }
     }
@@ -411,7 +467,7 @@ final class SafariTabMonitor: ObservableObject {
                     guard !Task.isCancelled, force || self.mayReadAutomatically else { return false }
                     _ = self.registry.update(from: snapshot)
                     self.recordRecentlyClosedTabs(previous: previousTabs, current: self.registry.tabs)
-                    self.inheritDerivedTabsIfNeeded(previousTabs: previousTabs, previousActiveTab: previousActiveTab, previousScope: previousScope, previousHasWorkspace: previousHasWorkspace)
+                    self.inheritContextContinuityIfNeeded(previousTabs: previousTabs, previousActiveTab: previousActiveTab, previousScope: previousScope, previousHasWorkspace: previousHasWorkspace)
                     self.lastWorkspaceRefreshAt = Date()
                 } else {
                     guard let tab = try await WindowBoundRead.perform(stamp: stamp, current: { self.tracker.readStamp }, operation: {
@@ -422,22 +478,32 @@ final class SafariTabMonitor: ObservableObject {
                     if active?.id != tab.id || active?.url != tab.url || active?.title != tab.title {
                         _ = self.registry.updateActiveTab(tab)
                     }
-                    if previousHasWorkspace,
-                       self.workspace.activeNativeTabGroup == nil,
+                    let shouldCheckContinuity: Bool = {
+                        guard self.workspace.activeNativeTabGroup == nil,
+                              !self.workspace.isContextPinned,
+                              !self.workspace.isViewingHistoricalOverride,
+                              let prevActive = previousActiveTab,
+                              tab.windowId == prevActive.windowId,
+                              tab.url != prevActive.url,
+                              !CompanionPrivacy.sameDocumentURL(tab.url, prevActive.url),
+                              DerivedTabDetector.isTrackableTabURL(tab.url),
+                              !previousTabs.contains(where: { $0.windowId == tab.windowId && CompanionPrivacy.sameDocumentURL($0.url, tab.url) }),
+                              self.hasActiveConversation(scopeID: previousScope, hasWorkspace: previousHasWorkspace, sourceTab: prevActive) else {
+                            return false
+                        }
+                        let isAdjacentNewTab = tab.tabIndex >= prevActive.tabIndex + 1 && tab.tabIndex <= prevActive.tabIndex + 3
+                        let isSameTab = tab.tabIndex == prevActive.tabIndex
+                        return isAdjacentNewTab || isSameTab
+                    }()
+                    if shouldCheckContinuity,
                        let prevActive = previousActiveTab,
-                       tab.windowId == prevActive.windowId,
-                       tab.tabIndex >= prevActive.tabIndex + 1,
-                       tab.tabIndex <= prevActive.tabIndex + 3,
-                       tab.url != prevActive.url,
-                       DerivedTabDetector.isTrackableTabURL(tab.url),
-                       !previousTabs.contains(where: { $0.windowId == tab.windowId && $0.url == tab.url }),
                        let snapshot = try? await WindowBoundRead.perform(stamp: stamp, current: { self.tracker.readStamp }, operation: {
                            try await self.bridge.fetchWorkspaceSnapshot(preferredWindowID: nil)
                        }) {
                         guard !Task.isCancelled, force || self.mayReadAutomatically else { return false }
                         _ = self.registry.update(from: snapshot)
                         self.recordRecentlyClosedTabs(previous: previousTabs, current: self.registry.tabs)
-                        self.inheritDerivedTabsIfNeeded(previousTabs: previousTabs, previousActiveTab: prevActive, previousScope: previousScope, previousHasWorkspace: true)
+                        self.inheritContextContinuityIfNeeded(previousTabs: previousTabs, previousActiveTab: prevActive, previousScope: previousScope, previousHasWorkspace: previousHasWorkspace)
                         self.lastWorkspaceRefreshAt = Date()
                     } else {
                         self.recentlyClosedTabs.removeAll { CompanionPrivacy.sameDocumentURL($0.url, tab.url) }
@@ -572,10 +638,21 @@ final class SafariTabMonitor: ObservableObject {
         ])
     }
 
-    func applyFixtureSnapshot(_ snapshot: SafariWorkspaceSnapshot) {
-        let previous = registry.tabs
+    func applyFixtureSnapshot(_ snapshot: SafariWorkspaceSnapshot, inheritContext: Bool = false) {
+        let previousTabs = registry.tabs
+        let previousActive = registry.activeTab
+        let previousScope = workspace.scopeID
+        let previousHasWorkspace = workspace.workspaceFolderPath != nil
         _ = registry.update(from: snapshot)
-        recordRecentlyClosedTabs(previous: previous, current: registry.tabs)
+        recordRecentlyClosedTabs(previous: previousTabs, current: registry.tabs)
+        if inheritContext {
+            inheritContextContinuityIfNeeded(
+                previousTabs: previousTabs,
+                previousActiveTab: previousActive,
+                previousScope: previousScope,
+                previousHasWorkspace: previousHasWorkspace
+            )
+        }
         syncWorkspaceWithCurrentTabs()
     }
 
@@ -1467,6 +1544,9 @@ final class SafariTabMonitor: ObservableObject {
         }
         let scoped = workspace.contextTabs(registry)
         var awareness = "当前会话：\(workspace.title)；只默认提供当前会话或标签页组材料。其他无关标签页必须说明需要后按需查阅。\n" + scoped.map { "\($0.id)，\($0.title)，\($0.url)" }.joined(separator: "\n")
+        if workspace.isContextPinned {
+            awareness += "\n[当前对话已由用户固定为跨标签持续上下文；如当前前台网页与前文相关，请结合前文继续回答当前页的问题。]"
+        }
         if let folderPath = workspace.workspaceFolderPath, !folderPath.isEmpty {
             let folderName = URL(fileURLWithPath: folderPath).lastPathComponent
             let display = WorkspacePathPolicy.displayPath(folderPath)

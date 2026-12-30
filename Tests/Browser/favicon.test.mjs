@@ -22,3 +22,11 @@ test('favicon discovery bounds output and inspected head links',()=>{
   assert.deepEqual(none.run().icons,[]);
   assert.deepEqual(fixture('<base href=https://cdn.example.net/><link rel=icon href=x.png>').run().icons,[]);
 });
+test('favicon_candidates discovers declared HTTPS raster icons including site CDNs while skipping SVG and credentials',()=>{
+  const w=new JSDOM(`<head><link rel="icon" href="https://static.example.net/logo.svg"><link rel="apple-touch-icon" href="https://cdn.example.net/touch.png?v=1.2"><link rel="shortcut icon" href="/favicon.ico"><link rel="icon" href="data:image/png;base64,AA"><link rel="icon" href="https://u:p@example.com/bad.png"></head><body><p>secret body</p></body>`,{url:'https://example.com/article',runScripts:'outside-only'}).window;
+  w.fetch=()=>{throw new Error('No page fetch permitted')};
+  const result=JSON.parse(w.eval(`(${source})({operation:'favicon_candidates'})`));
+  assert.deepEqual(result,{url:'https://example.com/article',icons:['https://cdn.example.net/touch.png?v=1.2','https://example.com/favicon.ico']});
+  assert.equal(w.__safariPiPageV1,undefined);
+  assert.ok(!JSON.stringify(result).includes('secret body'));
+});

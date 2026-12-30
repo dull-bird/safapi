@@ -1,6 +1,12 @@
 import Foundation
 
-/// Detects newly opened child/derived tabs within the same Safari window after Cmd+Click or target="_blank" navigation.
+public enum TabContextContinuationKind: String, Equatable, Sendable {
+    case derivedNewTab
+    case sameTabNavigation
+}
+
+/// Detects newly opened child/derived tabs or same-tab link navigation within the same Safari window
+/// so active conversations stay coherent across related pages without hijacking unrelated tabs.
 public enum DerivedTabDetector {
     private static let ignoredURLPrefixes = [
         "about:",
@@ -52,5 +58,35 @@ public enum DerivedTabDetector {
             adjacentRange.contains(tab.tabIndex) || tab.id == currentActiveTab?.id
         }
         return prioritized.isEmpty ? unseen : prioritized
+    }
+
+    /// Detects in-place link navigation inside the exact same Safari tab (windowId and tabIndex unchanged,
+    /// same tab count in that window, and destination URL was not already open in another tab — preventing
+    /// false matches when closing a tab shifts an adjacent existing tab into the same tabIndex).
+    public static func detectSameTabNavigation(
+        previousTabs: [TrackedTabInfo],
+        previousActiveTab: TrackedTabInfo?,
+        currentTabs: [TrackedTabInfo],
+        currentActiveTab: TrackedTabInfo?
+    ) -> TrackedTabInfo? {
+        guard let prev = previousActiveTab,
+              let curr = currentActiveTab,
+              prev.windowId == curr.windowId,
+              prev.tabIndex == curr.tabIndex,
+              prev.url != curr.url,
+              !CompanionPrivacy.sameDocumentURL(prev.url, curr.url),
+              isTrackableTabURL(curr.url) else {
+            return nil
+        }
+
+        let prevWindow = previousTabs.filter { $0.windowId == prev.windowId }
+        let currWindow = currentTabs.filter { $0.windowId == prev.windowId }
+        guard !prevWindow.isEmpty, currWindow.count == prevWindow.count else {
+            return nil
+        }
+        if prevWindow.contains(where: { CompanionPrivacy.sameDocumentURL($0.url, curr.url) }) {
+            return nil
+        }
+        return curr
     }
 }

@@ -2,6 +2,14 @@ import Combine
 import Foundation
 import SafariPiCore
 
+struct AutoContinuationNotice: Equatable, Sendable {
+    let scopeID: String
+    let fromTitle: String
+    let fromHost: String
+    let continuedURL: String
+    let kind: TabContextContinuationKind
+}
+
 @MainActor final class TopicWorkspace: ObservableObject {
     @Published private(set) var model = TopicConversations()
     @Published private(set) var scopeID = "standalone"
@@ -9,12 +17,15 @@ import SafariPiCore
     @Published private(set) var activeNativeTabGroup: String?
     @Published private(set) var activePhysicalTab: SafariPhysicalTabID?
     @Published private(set) var isViewingHistoricalOverride = false
+    @Published private(set) var isContextPinned = false
+    @Published private(set) var autoContinuation: AutoContinuationNotice?
     @Published private(set) var workspaceFolderPath: String?
 
     let archive: ConversationArchive
     private let isEphemeral: () -> Bool
     private var manualSelection: (scopeID: String, tabSignature: String)?
     private var explicitTabScope: (scopeID: String, tabSignature: String)?
+    private var pinnedOriginScopeID: String?
     private var physicalTabScopes: [String: String] = [:]
     private var physicalGenerationsByProfile: [String: String] = [:]
     var onChange: ((String) -> Void)?
@@ -94,11 +105,48 @@ import SafariPiCore
             // Preserve the historical conversation's original site/page/group identity.
             return nil
         }
+        let ephemeral = isEphemeral()
+        if isContextPinned && archive.record(for: scope, ephemeral: ephemeral) != nil {
+            // Keep the pinned conversation's original site/icon identity stable while browsing across tabs.
+            return nil
+        }
+        if let cont = autoContinuation, cont.scopeID == scope,
+           archive.record(for: scope, ephemeral: ephemeral) != nil {
+            // Keep the originating page's site/icon identity stable when auto-continued onto related pages.
+            return nil
+        }
         return ConversationContextHint(
             title: registry.activeTab?.title,
             url: registry.activeTab?.url,
             nativeTabGroup: activeNativeTabGroup
         )
+    }
+
+    func isAutoContinuedOnCurrentTab(url: String?) -> Bool {
+        guard let cont = autoContinuation, cont.scopeID == scopeID, let url, !url.isEmpty else { return false }
+        return CompanionPrivacy.sameDocumentURL(cont.continuedURL, url) || cont.continuedURL == url
+    }
+
+    func toggleContextPin(registry: SafariTabRegistry) {
+        if isContextPinned {
+            isContextPinned = false
+            pinnedOriginScopeID = nil
+            update(registry, nativeTabGroup: activeNativeTabGroup, physicalTab: activePhysicalTab)
+            return
+        }
+        manualSelection = nil
+        isViewingHistoricalOverride = false
+        isContextPinned = true
+        pinnedOriginScopeID = scopeID
+        if let existing = archive.record(for: scopeID, ephemeral: isEphemeral()), !existing.title.isEmpty {
+            title = existing.title
+        }
+        syncWorkspaceFolderState()
+    }
+
+    func setContextPinned(_ pinned: Bool, registry: SafariTabRegistry) {
+        guard pinned != isContextPinned else { return }
+        toggleContextPin(registry: registry)
     }
 
     func update(
@@ -128,6 +176,19 @@ import SafariPiCore
 
         let ephemeral = isEphemeral()
         let sig = tabSignature(for: registry.activeTab, nativeTabGroup: resolvedGroup, physicalTab: validPhysicalTab)
+
+        if isContextPinned {
+            manualSelection = nil
+            isViewingHistoricalOverride = false
+            if let pinned = pinnedOriginScopeID, pinned != scopeID {
+                scopeID = pinned
+                syncWorkspaceFolderState()
+                onChange?(pinned)
+            } else {
+                syncWorkspaceFolderState()
+            }
+            return
+        }
 
         if let manual = manualSelection {
             if manual.tabSignature == sig {
@@ -212,6 +273,13 @@ import SafariPiCore
             title = "独立对话"
         }
 
+        if let cont = autoContinuation {
+            let activeURL = registry.activeTab?.url ?? ""
+            if cont.scopeID != next || (!activeURL.isEmpty && !CompanionPrivacy.sameDocumentURL(cont.continuedURL, activeURL) && cont.continuedURL != activeURL) {
+                autoContinuation = nil
+            }
+        }
+
         if next != scopeID {
             scopeID = next
             syncWorkspaceFolderState()
@@ -224,6 +292,9 @@ import SafariPiCore
     func selectHistoricalConversation(_ targetScopeID: String, registry: SafariTabRegistry) {
         guard ConversationArchive.isValidScopeKey(targetScopeID) else { return }
         explicitTabScope = nil
+        isContextPinned = false
+        pinnedOriginScopeID = nil
+        autoContinuation = nil
         let ephemeral = isEphemeral()
         let record = archive.record(for: targetScopeID, ephemeral: ephemeral)
         let bKey = currentBindingKey(for: registry.activeTab, nativeTabGroup: activeNativeTabGroup)
@@ -268,7 +339,17 @@ import SafariPiCore
         manualSelection = nil
         explicitTabScope = nil
         isViewingHistoricalOverride = false
+        isContextPinned = false
+        pinnedOriginScopeID = nil
+        autoContinuation = nil
         update(registry, nativeTabGroup: activeNativeTabGroup, physicalTab: activePhysicalTab)
+    }
+
+    /// Merges the active Safari webpage into the currently displayed conversation (e.g. a selected
+    /// bookmark/history thread) and exits historical isolation so live page reading resumes immediately.
+    func attachCurrentTabToDisplayedConversation(registry: SafariTabRegistry) {
+        guard registry.activeTab != nil else { return }
+        joinCurrentTab(to: scopeID, registry: registry)
     }
 
     /// Binds a restored historical conversation scope cleanly to a newly focused or reopened webpage tab
@@ -306,6 +387,9 @@ import SafariPiCore
         let newID = UUID().uuidString
         manualSelection = nil
         isViewingHistoricalOverride = false
+        isContextPinned = false
+        pinnedOriginScopeID = nil
+        autoContinuation = nil
         let resolvedPhysical = (physicalTab?.isValid == true) ? physicalTab : activePhysicalTab
         let sig = tabSignature(for: registry.activeTab, nativeTabGroup: activeNativeTabGroup, physicalTab: resolvedPhysical)
         explicitTabScope = (newID, sig)
@@ -334,6 +418,13 @@ import SafariPiCore
         if manualSelection?.scopeID == deletedID {
             manualSelection = nil
             isViewingHistoricalOverride = false
+        }
+        if pinnedOriginScopeID == deletedID {
+            isContextPinned = false
+            pinnedOriginScopeID = nil
+        }
+        if autoContinuation?.scopeID == deletedID {
+            autoContinuation = nil
         }
         if explicitTabScope?.scopeID == deletedID {
             explicitTabScope = nil
@@ -393,6 +484,9 @@ import SafariPiCore
         let ephemeral = isEphemeral()
         manualSelection = nil
         isViewingHistoricalOverride = false
+        isContextPinned = false
+        pinnedOriginScopeID = nil
+        autoContinuation = nil
         explicitTabScope = nil
 
         if let tab = registry.activeTab, activeNativeTabGroup == nil {
@@ -400,16 +494,34 @@ import SafariPiCore
             if let key = WebConversationIdentity.identify(tab.url)?.pageKey {
                 archive.recordLinkedPageKey(key, for: targetScopeID, ephemeral: ephemeral)
             }
+            if let p = activePhysicalTab, p.isValid {
+                physicalTabScopes[p.compositeKey] = targetScopeID
+            }
             let sig = tabSignature(for: tab, nativeTabGroup: nil, physicalTab: activePhysicalTab)
             explicitTabScope = (targetScopeID, sig)
         }
-        updateTitleForCurrentContext(registry: registry)
+        if let rec = archive.record(for: targetScopeID, ephemeral: ephemeral), !rec.title.isEmpty {
+            title = rec.title
+        } else {
+            updateTitleForCurrentContext(registry: registry)
+        }
         if targetScopeID != scopeID {
             scopeID = targetScopeID
             syncWorkspaceFolderState()
             onChange?(targetScopeID)
         } else {
             syncWorkspaceFolderState()
+        }
+    }
+
+    func splitCurrentTabIntoNewConversation(registry: SafariTabRegistry) {
+        autoContinuation = nil
+        isContextPinned = false
+        pinnedOriginScopeID = nil
+        if activeNativeTabGroup == nil && registry.activeTab != nil {
+            detachCurrentTabFromWorkspace(registry: registry)
+        } else {
+            startNewConversation(registry: registry)
         }
     }
 
@@ -424,9 +536,15 @@ import SafariPiCore
         let freshID = UUID().uuidString
         manualSelection = nil
         isViewingHistoricalOverride = false
+        isContextPinned = false
+        pinnedOriginScopeID = nil
+        autoContinuation = nil
         let sig = tabSignature(for: tab, nativeTabGroup: nil, physicalTab: activePhysicalTab)
         explicitTabScope = (freshID, sig)
         model.bindPage(tab: tab, scopeID: freshID)
+        if let p = activePhysicalTab, p.isValid {
+            physicalTabScopes[p.compositeKey] = freshID
+        }
         if let key = WebConversationIdentity.identify(tab.url)?.pageKey {
             archive.setActiveScope(freshID, forBinding: "page:" + key, ephemeral: ephemeral)
         }
@@ -494,7 +612,8 @@ import SafariPiCore
         openedTabIndex: Int,
         openedURL: String,
         name: String? = nil,
-        registry: SafariTabRegistry
+        registry: SafariTabRegistry,
+        continuationKind: TabContextContinuationKind? = nil
     ) {
         model.linkOpenedTab(
             sourceTab: sourceTab,
@@ -513,6 +632,17 @@ import SafariPiCore
             if let openedKey = WebConversationIdentity.identify(openedURL)?.pageKey {
                 archive.recordLinkedPageKey(openedKey, for: validScope, ephemeral: ephemeral)
             }
+            if let continuationKind, let sourceTab {
+                let fromTitle = sourceTab.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                let fromHost = sourceTab.host.isEmpty ? (URL(string: sourceTab.url)?.host?.lowercased() ?? "") : sourceTab.host
+                autoContinuation = AutoContinuationNotice(
+                    scopeID: validScope,
+                    fromTitle: fromTitle.isEmpty ? fromHost : fromTitle,
+                    fromHost: fromHost,
+                    continuedURL: openedURL,
+                    kind: continuationKind
+                )
+            }
         }
         update(registry, nativeTabGroup: activeNativeTabGroup)
     }
@@ -522,6 +652,13 @@ import SafariPiCore
         if activeNativeTabGroup != nil {
             // Safari's AppleEvents window.tabs() returns the tabs currently in that window's active Tab Group.
             return registry.tabs.filter { $0.windowId == tab.windowId }
+        }
+        if isContextPinned {
+            var combined: [TrackedTabInfo] = [tab]
+            for member in model.members(of: scopeID, in: registry.tabs) where member.id != tab.id {
+                combined.append(member)
+            }
+            return combined
         }
         if let group = model.topic(for: tab) {
             let members = model.members(of: group.id, in: registry.tabs)

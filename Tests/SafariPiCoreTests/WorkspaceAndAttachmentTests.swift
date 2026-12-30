@@ -101,6 +101,45 @@ struct WorkspaceAndAttachmentTests {
         ).isEmpty)
     }
 
+    @Test func sameTabNavigationDetectorMatchesInPlaceLinkAndRejectsTabCloseShift() {
+        let tab1 = TrackedTabInfo(id: "1:1", windowId: 1, tabIndex: 1, title: "Article", url: "https://example.com/a", host: "example.com", isActive: true)
+        let tab2 = TrackedTabInfo(id: "1:2", windowId: 1, tabIndex: 2, title: "Bilibili", url: "https://www.bilibili.com/video/BV1xx", host: "bilibili.com", isActive: false)
+
+        // Same-tab link click: same window, same tabIndex, same tab count, brand-new URL.
+        let navigated = TrackedTabInfo(id: "1:1", windowId: 1, tabIndex: 1, title: "Detail", url: "https://github.com/org/repo", host: "github.com", isActive: true)
+        #expect(DerivedTabDetector.detectSameTabNavigation(
+            previousTabs: [tab1, tab2],
+            previousActiveTab: tab1,
+            currentTabs: [navigated, tab2],
+            currentActiveTab: navigated
+        )?.url == navigated.url)
+
+        // Closing tab1 shifts tab2 into index 1: tab count drops AND URL was already in previousTabs -> MUST reject!
+        let shiftedTab2 = TrackedTabInfo(id: "1:1", windowId: 1, tabIndex: 1, title: "Bilibili", url: tab2.url, host: tab2.host, isActive: true)
+        #expect(DerivedTabDetector.detectSameTabNavigation(
+            previousTabs: [tab1, tab2],
+            previousActiveTab: tab1,
+            currentTabs: [shiftedTab2],
+            currentActiveTab: shiftedTab2
+        ) == nil)
+
+        // Fragment-only change or start page must not trigger continuation.
+        let hashOnly = TrackedTabInfo(id: "1:1", windowId: 1, tabIndex: 1, title: "Article", url: "https://example.com/a#section2", host: "example.com", isActive: true)
+        #expect(DerivedTabDetector.detectSameTabNavigation(
+            previousTabs: [tab1, tab2],
+            previousActiveTab: tab1,
+            currentTabs: [hashOnly, tab2],
+            currentActiveTab: hashOnly
+        ) == nil)
+        let startPage = TrackedTabInfo(id: "1:1", windowId: 1, tabIndex: 1, title: "Favorites", url: "favorites://", host: "", isActive: true)
+        #expect(DerivedTabDetector.detectSameTabNavigation(
+            previousTabs: [tab1, tab2],
+            previousActiveTab: tab1,
+            currentTabs: [startPage, tab2],
+            currentActiveTab: startPage
+        ) == nil)
+    }
+
     @Test func topicConversationsUnlinksSinglePageAndCountsMembers() {
         var topics = TopicConversations()
         let tabA = TrackedTabInfo(id: "1:1", windowId: 1, tabIndex: 1, title: "A", url: "https://a.example", host: "a.example", isActive: true)

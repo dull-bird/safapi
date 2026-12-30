@@ -50,6 +50,7 @@ private struct ConversationArchiveIndex: Codable {
     var records: [String: ConversationRecord] = [:]
     var activeBindings: [String: String] = [:]
     var workspaceBindings: [String: String] = [:]
+    var pinnedBookmarkIDs: [String] = []
 
     init() {}
 
@@ -59,6 +60,7 @@ private struct ConversationArchiveIndex: Codable {
         records = try c.decodeIfPresent([String: ConversationRecord].self, forKey: .records) ?? [:]
         activeBindings = try c.decodeIfPresent([String: String].self, forKey: .activeBindings) ?? [:]
         workspaceBindings = try c.decodeIfPresent([String: String].self, forKey: .workspaceBindings) ?? [:]
+        pinnedBookmarkIDs = try c.decodeIfPresent([String].self, forKey: .pinnedBookmarkIDs) ?? []
     }
 }
 
@@ -382,6 +384,96 @@ final class ConversationArchive: ObservableObject {
         return persistentIndex.records[key]
     }
 
+    func hasSubstantiveUserConversation(forScope key: String, ephemeral: Bool) -> Bool {
+        (record(for: key, ephemeral: ephemeral)?.userMessageCount ?? 0) > 0
+    }
+
+    func hasDistinctSavedConversation(forPageKey pageKey: String, excluding scopeID: String, ephemeral: Bool) -> Bool {
+        guard !pageKey.isEmpty else { return false }
+        let bKey = "page:" + pageKey
+        if let active = activeScope(forBinding: bKey, ephemeral: ephemeral),
+           active != scopeID,
+           let rec = record(for: active, ephemeral: ephemeral),
+           rec.messageCount > 0 {
+            return true
+        }
+        let all = listConversations(ephemeral: ephemeral)
+        return all.contains { rec in
+            rec.id != scopeID && rec.messageCount > 0 && rec.pageKey == pageKey
+        }
+    }
+
+    func isBookmarked(_ scopeID: String, ephemeral: Bool) -> Bool {
+        if ephemeral { return transientIndex.pinnedBookmarkIDs.contains(scopeID) }
+        ensurePersistentIndexLoaded()
+        return persistentIndex.pinnedBookmarkIDs.contains(scopeID)
+    }
+
+    @discardableResult
+    func toggleBookmark(_ scopeID: String, ephemeral: Bool) -> Bool {
+        let next = !isBookmarked(scopeID, ephemeral: ephemeral)
+        setBookmarked(next, for: scopeID, ephemeral: ephemeral)
+        return next
+    }
+
+    func setBookmarked(_ bookmarked: Bool, for scopeID: String, ephemeral: Bool) {
+        guard Self.isValidScopeKey(scopeID) else { return }
+        if ephemeral {
+            if bookmarked {
+                if !transientIndex.pinnedBookmarkIDs.contains(scopeID) {
+                    transientIndex.pinnedBookmarkIDs.append(scopeID)
+                    if transientIndex.pinnedBookmarkIDs.count > 24 {
+                        transientIndex.pinnedBookmarkIDs.removeFirst(transientIndex.pinnedBookmarkIDs.count - 24)
+                    }
+                    revision += 1
+                }
+            } else if let idx = transientIndex.pinnedBookmarkIDs.firstIndex(of: scopeID) {
+                transientIndex.pinnedBookmarkIDs.remove(at: idx)
+                revision += 1
+            }
+            return
+        }
+        ensurePersistentIndexLoaded()
+        if bookmarked {
+            guard !persistentIndex.pinnedBookmarkIDs.contains(scopeID) else { return }
+            persistentIndex.pinnedBookmarkIDs.append(scopeID)
+            if persistentIndex.pinnedBookmarkIDs.count > 24 {
+                persistentIndex.pinnedBookmarkIDs.removeFirst(persistentIndex.pinnedBookmarkIDs.count - 24)
+            }
+        } else {
+            guard let idx = persistentIndex.pinnedBookmarkIDs.firstIndex(of: scopeID) else { return }
+            persistentIndex.pinnedBookmarkIDs.remove(at: idx)
+        }
+        try? persistIndexLocked()
+        revision += 1
+    }
+
+    /// Returns user-pinned bookmarks (in pinned order) and recent non-bookmarked conversations for the bookmark strip.
+    func stripConversations(
+        ephemeral: Bool,
+        recentLimit: Int = 10
+    ) -> (bookmarked: [ConversationRecord], recent: [ConversationRecord]) {
+        let all = listConversations(ephemeral: ephemeral)
+        let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+        let pinnedIDs: [String]
+        if ephemeral {
+            pinnedIDs = transientIndex.pinnedBookmarkIDs
+        } else {
+            ensurePersistentIndexLoaded()
+            pinnedIDs = persistentIndex.pinnedBookmarkIDs
+        }
+        var bookmarked: [ConversationRecord] = []
+        var pinnedSet = Set<String>()
+        for id in pinnedIDs {
+            if let rec = byID[id] {
+                bookmarked.append(rec)
+                pinnedSet.insert(id)
+            }
+        }
+        let recent = all.filter { !pinnedSet.contains($0.id) }.prefix(max(0, recentLimit)).map { $0 }
+        return (bookmarked, recent)
+    }
+
     func listConversations(ephemeral: Bool) -> [ConversationRecord] {
         if ephemeral {
             return transientIndex.records.values
@@ -415,7 +507,10 @@ final class ConversationArchive: ObservableObject {
             scoped = all.filter { rec in
                 if rec.id == activeScopeID { return true }
                 if let resolvedGroup, rec.nativeTabGroup == resolvedGroup { return true }
-                if resolvedGroup == nil, let pageKey = identity?.pageKey, rec.pageKey == pageKey { return true }
+                if resolvedGroup == nil, let pageKey = identity?.pageKey {
+                    if rec.pageKey == pageKey { return true }
+                    if rec.linkedPageKeys?.contains(pageKey) == true { return true }
+                }
                 return false
             }
         case .sameSite:
@@ -457,6 +552,7 @@ final class ConversationArchive: ObservableObject {
             transientIndex.records.removeValue(forKey: key)
             transientIndex.activeBindings = transientIndex.activeBindings.filter { $0.value != key }
             transientIndex.workspaceBindings.removeValue(forKey: key)
+            transientIndex.pinnedBookmarkIDs.removeAll { $0 == key }
             AttachmentStagingService(rootDirectory: attachmentsRoot).removeAttachments(for: key)
             revision += 1
             return
@@ -474,6 +570,7 @@ final class ConversationArchive: ObservableObject {
         }
         persistentIndex.activeBindings = persistentIndex.activeBindings.filter { $0.value != key }
         persistentIndex.workspaceBindings.removeValue(forKey: key)
+        persistentIndex.pinnedBookmarkIDs.removeAll { $0 == key }
         AttachmentStagingService(rootDirectory: attachmentsRoot).removeAttachments(for: key)
         try? persistIndexLocked()
 

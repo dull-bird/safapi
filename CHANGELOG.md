@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.12.0
+
+### Highlights
+- **Smart Context Continuation & Cross-Tab Pinning**:
+  - Automatically carries your active conversation context when clicking buttons/links into adjacent newly opened Safari tabs (`target="_blank"` / `⌘+Click`) or navigating links in-place within the same tab — without requiring a bound local workspace folder and without accidentally merging unrelated pre-existing tabs or blank start pages.
+  - Shows a lightweight continuation indicator with one-click **Split New / 拆为新对话** to fork the new page into an independent thread anytime, plus a one-click **Pin Chat / 固定对话** toggle in the top strip to keep the current conversation locked across arbitrary Safari tab switches while still reading each live page.
+- **Lightweight Session Bookmark Strip**:
+  - Adds a compact single-row bookmark strip at the top of the sidebar: the active thread expands gently to show its website favicon and short site name (with linked-tab count badge), while pinned bookmarks and recent conversations stay scannable as compact website icons with rich hover tooltips.
+  - Clicking a bookmark or history item switches the sidebar conversation gently without yanking Safari's active tab away, offering one-click **Include Page / 并入当前页** (merge the live Safari page into that historical context) and **Open Page / 切到原网页** (focus or reopen the original tab in Safari), plus persistent bookmark pinning (`pinnedBookmarkIDs`) and right-click management.
+- **Privacy-Safe Website Favicons Across the Entire UI**:
+  - Adds a host-keyed `SiteIconStore` with `0600` local 64×64 PNG thumbnail caching (strictly memory-only in ephemeral mode), page-declared HTTPS raster `<link>` icon discovery (`favicon_candidates`), safe same-site HTTPS redirects, and deterministic light/dark monogram fallbacks — while still blocking third-party icon lookup APIs, cookies, Referer headers, SVGs, and sensitive/local pages.
+  - Displays crisp website favicons consistently across the Session Bookmark Strip, Topic Bar, Reading Companion Card, History Popover, and Safari Tabs Popover.
+
 ## 0.11.0
 
 ### Highlights

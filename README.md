@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/dull-bird/safapi/releases/download/v0.11.0/SafaPi-0.11.0-universal.dmg"><strong>Download macOS DMG (v0.11.0)</strong></a> ·
+  <a href="https://github.com/dull-bird/safapi/releases/download/v0.12.0/SafaPi-0.12.0-universal.dmg"><strong>Download macOS DMG (v0.12.0)</strong></a> ·
   <a href="https://dull-bird.github.io/safapi/">Homepage</a> ·
   <a href="README.zh-CN.md">简体中文</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
@@ -101,8 +101,11 @@ Ordinary users shouldn't have to know what "A2UI" is or ask for UI components by
 
 ---
 
-## Highlights in v0.11.0
+## Highlights in v0.12.0
 
+- **Smart Context Continuation & Cross-Tab Pinning**: Clicking links or buttons from an active conversation into newly opened adjacent tabs or following links within the same tab now preserves your conversation context automatically — with one-click **Split New** to separate anytime, a **Pin** toggle to lock one conversation across arbitrary Safari tabs, and clean isolation when switching to unrelated pre-existing tabs.
+- **Lightweight Session Bookmark Strip**: A compact single-row bookmark strip keeps pinned and recent site conversations right at your fingertips as scannable website favicons (expanding the active thread with its short name and linked-tab count). Clicking a bookmark switches the sidebar gently without stealing Safari focus, with one-click **Include Page** to merge the live tab into that thread or **Open Page** to jump Safari back.
+- **Privacy-Safe Website Favicons Everywhere**: Host-keyed `SiteIconStore` with `0600` local 64×64 PNG caching (memory-only in ephemeral mode), page-declared HTTPS raster icon support, safe same-site redirects, and high-contrast monogram fallbacks — with zero third-party lookup services, zero cookies, and crisp site icons across the bookmark strip, header, history, reading card, and tabs list.
 - **WeRead Web (`weread.qq.com`) On-Device Vision OCR & Full-Chapter Reading**: Reads Canvas-rendered book pages locally via macOS Apple Vision (`VNRecognizeTextRequest`) with zero extra permissions or extensions; automatically performs a bounded single-chapter scan (up to 20 spreads / 40 pages) on your first question or via the **Scan Chapter** chip, caches the full deduplicated chapter in memory, and restores your exact reading page.
 - **On-Page Canvas Highlights & Auto-Clear on Page Flip**: Draws local read-only highlights, underlines, outer-margin badges, and plain-text note tooltips at exact sentence coordinates directly over WeRead book pages (plus clickable `safari_locate` citations), automatically clearing stale overlays whenever you turn a page or switch chapters.
 - **Tab-Bound Workspace Folders & Derived Tab Inheritance**: Bind a local folder per conversation/tab right from the bar (Finder reveal, Join recent workspace, Detach tab, Unbind). Derived Safari tabs opened via agent actions, adjacent same-window clicks, or native Tab Groups inherit the binding automatically across restarts.
@@ -148,7 +151,7 @@ Bring the subscriptions or API credentials you already run in terminal. Configur
 
 ### Option 1: Install Universal DMG (macOS 14+, Apple Silicon & Intel)
 
-1. Download [**SafaPi-0.11.0-universal.dmg**](https://github.com/dull-bird/safapi/releases/download/v0.11.0/SafaPi-0.11.0-universal.dmg) from [Releases](https://github.com/dull-bird/safapi/releases/tag/v0.11.0).
+1. Download [**SafaPi-0.12.0-universal.dmg**](https://github.com/dull-bird/safapi/releases/download/v0.12.0/SafaPi-0.12.0-universal.dmg) from [Releases](https://github.com/dull-bird/safapi/releases/tag/v0.12.0).
 2. Drag `SafaPi.app` into `/Applications`.
 3. Public open-source builds are strictly **ad-hoc signed** (`Signature=adhoc`) without Apple notarization — clear the macOS quarantine attribute once in Terminal before first launch:
 
@@ -197,7 +200,7 @@ python3 -m unittest discover -s Tests/Packaging -p 'test_*.py'
 
 # Build ad-hoc public universal DMG and verify payload
 SIGN_IDENTITY=- ./scripts/package-dmg.sh
-python3 scripts/check-dmg.py dist/SafaPi-0.11.0-universal.dmg
+python3 scripts/check-dmg.py dist/SafaPi-0.12.0-universal.dmg
 dist/SafaPi.app/Contents/MacOS/SafaPi --self-test
 ```
 

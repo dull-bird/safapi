@@ -172,15 +172,31 @@ struct ConversationHistoryView: View {
 
     @ViewBuilder
     private func row(for record: ConversationRecord) -> some View {
+        let _ = archive.revision
         let isCurrent = record.id == backend.displayedConversationScope
         let isConfirmingDelete = pendingDeleteID == record.id
+        let isBookmarked = archive.isBookmarked(record.id, ephemeral: backend.archiveIsEphemeral)
+        let iconKind: SiteIconKind = {
+            if let group = record.nativeTabGroup, !group.isEmpty {
+                return .tabGroup
+            }
+            if (record.siteHost?.isEmpty == false) || (record.pageURL?.isEmpty == false) {
+                return .web(host: record.siteHost, pageURL: record.pageURL, fallbackTitle: record.title)
+            }
+            return .standalone
+        }()
 
         VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .top, spacing: 6) {
+            HStack(alignment: .top, spacing: 7) {
+                SiteIconBadge(
+                    store: tabs.siteIcons,
+                    kind: iconKind,
+                    size: 18
+                )
+                .padding(.top, 1)
+
                 Button {
-                    Task { @MainActor in
-                        await tabs.openOrFocusConversation(record: record)
-                    }
+                    workspace.selectHistoricalConversation(record.id, registry: tabs.registry)
                     onClose()
                 } label: {
                     VStack(alignment: .leading, spacing: 3) {
@@ -245,14 +261,41 @@ struct ConversationHistoryView: View {
                         .controlSize(.mini)
                     }
                 } else {
-                    Button {
-                        pendingDeleteID = record.id
-                    } label: {
-                        Image(systemName: "trash")
-                            .foregroundStyle(.secondary)
+                    HStack(spacing: 4) {
+                        Button {
+                            archive.toggleBookmark(record.id, ephemeral: backend.archiveIsEphemeral)
+                        } label: {
+                            Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
+                                .foregroundStyle(isBookmarked ? SafaPiTheme.accent : .secondary)
+                        }
+                        .buttonStyle(.borderless)
+                        .help(isBookmarked
+                              ? L10n.t("取消置顶到顶部书签条", "Unpin from bookmark strip", lang)
+                              : L10n.t("置顶到顶部书签条", "Pin to bookmark strip", lang))
+
+                        if let url = record.pageURL, SafariBrowserPolicy.publicWebURL(url) != nil {
+                            Button {
+                                Task { @MainActor in
+                                    await tabs.openOrFocusConversation(record: record)
+                                }
+                                onClose()
+                            } label: {
+                                Image(systemName: "safari")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.borderless)
+                            .help(L10n.t("切到原网页并打开此对话", "Switch Safari to source page and open chat", lang))
+                        }
+
+                        Button {
+                            pendingDeleteID = record.id
+                        } label: {
+                            Image(systemName: "trash")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.borderless)
+                        .help(L10n.t("删除这条历史会话", "Delete conversation", lang))
                     }
-                    .buttonStyle(.borderless)
-                    .help(L10n.t("删除这条历史会话", "Delete conversation", lang))
                 }
             }
         }
