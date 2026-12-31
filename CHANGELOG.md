@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.2
+
+### Improvements
+- **Calmer Session Bookmark Strip & Instant Hover Title Cards**:
+  - Eliminated triple-stacked duplicate website logos across the header: the horizontal bookmark strip is now the single site-icon switcher, the conversation bar shows clean typography (retaining a subtle icon for native Safari Tab Groups), and the reading status row uses a quiet semantic status dot instead of repeating the site logo.
+  - Reduced horizontal visual clutter by capping unpinned recent items in the strip to 5 compact uniform chips (`26×22pt`), softening inactive icons (low saturation and muted opacity) until hovered, and highlighting the active session with a crisp accent pill and bottom indicator bar.
+  - Added an instant, zero-layout-shift floating hover preview card directly beneath any hovered icon in the strip (showing full conversation title, domain/tab group, message count, and relative time, clamped within sidebar bounds and backed by `acceptsMouseMovedEvents = true` for reliable hover even when docked beside Safari).
+
 ## 0.12.1
 
 ### Fixes

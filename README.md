@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/dull-bird/safapi/releases/download/v0.12.1/SafaPi-0.12.1-universal.dmg"><strong>Download macOS DMG (v0.12.1)</strong></a> ·
+  <a href="https://github.com/dull-bird/safapi/releases/download/v0.12.2/SafaPi-0.12.2-universal.dmg"><strong>Download macOS DMG (v0.12.2)</strong></a> ·
   <a href="https://dull-bird.github.io/safapi/">Homepage</a> ·
   <a href="README.zh-CN.md">简体中文</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
@@ -101,8 +101,9 @@ Ordinary users shouldn't have to know what "A2UI" is or ask for UI components by
 
 ---
 
-## Highlights in v0.12.1
+## Highlights in v0.12.2
 
+- **Calmer Session Bookmark Strip & Instant Hover Previews**: Eliminates duplicate header favicons across the title and reading-status rows, keeps the bookmark strip concise (up to 5 muted recent icons plus pinned bookmarks with crisp full-color hover/active states), and reveals an instant floating title + host card on hover without shifting layout.
 - **Antigravity (`agy` 1.6.6+) `call_mcp_tool` Compatibility**: Supports Antigravity's deferred `call_mcp_tool` MCP dispatch (`ServerName: "safapi"` + allowlisted SafaPi tools) with clean tool-name/argument unwrapping while keeping foreign MCP servers, unknown tools, and spoofed shell calls strictly fail-closed.
 - **Smart Context Continuation & Cross-Tab Pinning**: Clicking links or buttons from an active conversation into newly opened adjacent tabs or following links within the same tab now preserves your conversation context automatically — with one-click **Split New** to separate anytime, a **Pin** toggle to lock one conversation across arbitrary Safari tabs, and clean isolation when switching to unrelated pre-existing tabs.
 - **Lightweight Session Bookmark Strip**: A compact single-row bookmark strip keeps pinned and recent site conversations right at your fingertips as scannable website favicons (expanding the active thread with its short name and linked-tab count). Clicking a bookmark switches the sidebar gently without stealing Safari focus, with one-click **Include Page** to merge the live tab into that thread or **Open Page** to jump Safari back.
@@ -152,7 +153,7 @@ Bring the subscriptions or API credentials you already run in terminal. Configur
 
 ### Option 1: Install Universal DMG (macOS 14+, Apple Silicon & Intel)
 
-1. Download [**SafaPi-0.12.1-universal.dmg**](https://github.com/dull-bird/safapi/releases/download/v0.12.1/SafaPi-0.12.1-universal.dmg) from [Releases](https://github.com/dull-bird/safapi/releases/tag/v0.12.1).
+1. Download [**SafaPi-0.12.2-universal.dmg**](https://github.com/dull-bird/safapi/releases/download/v0.12.2/SafaPi-0.12.2-universal.dmg) from [Releases](https://github.com/dull-bird/safapi/releases/tag/v0.12.2).
 2. Drag `SafaPi.app` into `/Applications`.
 3. Public open-source builds are strictly **ad-hoc signed** (`Signature=adhoc`) without Apple notarization — clear the macOS quarantine attribute once in Terminal before first launch:
 
@@ -201,7 +202,7 @@ python3 -m unittest discover -s Tests/Packaging -p 'test_*.py'
 
 # Build ad-hoc public universal DMG and verify payload
 SIGN_IDENTITY=- ./scripts/package-dmg.sh
-python3 scripts/check-dmg.py dist/SafaPi-0.12.1-universal.dmg
+python3 scripts/check-dmg.py dist/SafaPi-0.12.2-universal.dmg
 dist/SafaPi.app/Contents/MacOS/SafaPi --self-test
 ```
 

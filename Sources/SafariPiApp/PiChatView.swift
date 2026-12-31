@@ -54,6 +54,7 @@ struct PiChatView: View {
                 tabs: tabMonitor,
                 siteIcons: tabMonitor.siteIcons
             )
+            .zIndex(20)
             Divider()
 
             TopicConversationBar(
@@ -108,6 +109,7 @@ struct PiChatView: View {
                     permitsIcon: tabMonitor.permitsWebsiteIcon,
                     siteIcons: tabMonitor.siteIcons,
                     bridge: safariBridge,
+                    showSiteIcon: false,
                     onRetry: { Task { await tabMonitor.retryCurrentPage() } }
                 )
             }

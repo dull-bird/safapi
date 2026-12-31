@@ -13,26 +13,15 @@ struct TopicConversationBar: View {
     @AppStorage(AppLanguage.defaultsKey) private var appLanguageRaw = AppLanguage.zhHans.rawValue
     private var lang: ResolvedAppLanguage { AppLanguage.from(raw: appLanguageRaw).resolved() }
 
-    private var leadingIconKind: SiteIconKind {
+    private var isNativeTabGroup: Bool {
         if workspace.isViewingHistoricalOverride {
-            if let rec = backend.conversations.record(for: backend.displayedConversationScope, ephemeral: backend.archiveIsEphemeral) {
-                if let group = rec.nativeTabGroup, !group.isEmpty { return .tabGroup }
-                if (rec.siteHost?.isEmpty == false) || (rec.pageURL?.isEmpty == false) {
-                    return .web(host: rec.siteHost, pageURL: rec.pageURL, fallbackTitle: rec.title)
-                }
+            if let rec = backend.conversations.record(for: backend.displayedConversationScope, ephemeral: backend.archiveIsEphemeral),
+               let group = rec.nativeTabGroup, !group.isEmpty {
+                return true
             }
-            return .standalone
+            return false
         }
-        if workspace.activeNativeTabGroup != nil { return .tabGroup }
-        if workspace.isContextPinned,
-           let rec = backend.conversations.record(for: workspace.scopeID, ephemeral: backend.archiveIsEphemeral),
-           (rec.siteHost?.isEmpty == false) || (rec.pageURL?.isEmpty == false) {
-            return .web(host: rec.siteHost, pageURL: rec.pageURL, fallbackTitle: rec.title)
-        }
-        if let tab = tabs.registry.activeTab {
-            return .web(host: tab.host, pageURL: tab.url, fallbackTitle: tab.title)
-        }
-        return .standalone
+        return workspace.activeNativeTabGroup != nil
     }
 
     private var displayTitle: String {
@@ -54,26 +43,17 @@ struct TopicConversationBar: View {
     var body: some View {
         let linkedCount = workspace.linkedTabCount(in: tabs.registry)
         let isAutoContinued = workspace.isAutoContinuedOnCurrentTab(url: tabs.registry.activeTab?.url)
-        let activeTab = (!workspace.isViewingHistoricalOverride && !workspace.isContextPinned) ? tabs.registry.activeTab : nil
-        let allowLiveProbe = activeTab.map(tabs.permitsWebsiteIcon) ?? false
-        let liveOverrideImage: NSImage? = (allowLiveProbe && tabs.websiteIcon.pageURL == activeTab?.url) ? tabs.websiteIcon.image : nil
-        let liveOverrideBackdrop: WebsiteIconBackdrop = liveOverrideImage != nil ? tabs.websiteIcon.backdrop : .none
 
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 HStack(spacing: 5) {
-                    SiteIconBadge(
-                        store: tabs.siteIcons,
-                        kind: leadingIconKind,
-                        size: 15,
-                        overrideImage: liveOverrideImage,
-                        overrideBackdrop: liveOverrideBackdrop,
-                        activeTab: activeTab,
-                        bridge: tabs.pageObservationBridge,
-                        allowPageProbe: allowLiveProbe
-                    )
+                    if isNativeTabGroup {
+                        Image(systemName: "rectangle.stack")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(SafaPiTheme.accent)
+                    }
                     Text(displayTitle)
-                        .safapiFont(.body, weight: .medium)
+                        .safapiFont(.body, weight: .semibold)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }

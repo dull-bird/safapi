@@ -237,6 +237,7 @@ final class CompanionPanelController: NSObject, ObservableObject, NSWindowDelega
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = false
+        panel.acceptsMouseMovedEvents = true
         panel.minSize = NSSize(width: dockingConfig.minPanelWidth, height: 420)
         panel.maxSize = NSSize(width: dockingConfig.maxPanelWidth, height: 2400)
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]

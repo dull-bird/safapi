@@ -8,6 +8,7 @@ struct ReadingCompanionCard: View {
     let permitsIcon: @MainActor (TrackedTabInfo) -> Bool
     var siteIcons: SiteIconStore? = nil
     var bridge: (any ReadingObservationBridge)? = nil
+    var showSiteIcon: Bool = true
     var onRetry: () -> Void = {}
     @AppStorage(AppLanguage.defaultsKey) private var appLanguageRaw = AppLanguage.zhHans.rawValue
     private var lang: ResolvedAppLanguage { AppLanguage.from(raw: appLanguageRaw).resolved() }
@@ -16,7 +17,7 @@ struct ReadingCompanionCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
           HStack(spacing: 7) {
-            if let tab {
+            if let tab, showSiteIcon {
               Group {
                 if iconAllowed, icon.pageURL == tab.url, let image = icon.image {
                   switch icon.backdrop {
@@ -48,6 +49,11 @@ struct ReadingCompanionCard: View {
                 } else { Image(systemName: "globe").foregroundStyle(.secondary) }
               }
               .frame(width: 16, height: 16).clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous)).accessibilityHidden(true)
+            } else if tab != nil {
+                Circle()
+                    .fill(statusDotColor)
+                    .frame(width: 6.5, height: 6.5)
+                    .accessibilityHidden(true)
             } else if companion.preparingCurrentDocument || (companion.waitingForPage && companion.preparationFollowupDelay != nil) {
                 ProgressView().controlSize(.mini)
             } else {
@@ -78,11 +84,24 @@ struct ReadingCompanionCard: View {
               .lineLimit(2)
           }
         }
-        .safapiFont().padding(.horizontal, 10).padding(.vertical, 7)
+        .safapiFont().padding(.horizontal, 10).padding(.vertical, showSiteIcon ? 7 : 5)
         .task(id: [tab?.id ?? "", url, iconAllowed ? "allowed" : "off"]) {
             let current = tab
             await icon.load(current, allowed: iconAllowed, mayContinue: { current.map(permitsIcon) ?? false })
         }
+    }
+
+    private var statusDotColor: Color {
+        if companion.readingFailure != nil || companion.safetyPauseReason != nil || companion.proactiveFailed {
+            return .orange.opacity(0.85)
+        }
+        if companion.preparingCurrentDocument || (companion.waitingForPage && companion.preparationFollowupDelay != nil) {
+            return SafaPiTheme.accent.opacity(0.85)
+        }
+        if companion.waitingForPage {
+            return .secondary.opacity(0.45)
+        }
+        return .green.opacity(0.75)
     }
 }
 

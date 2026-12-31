@@ -2,11 +2,34 @@ import AppKit
 import SafariPiCore
 import SwiftUI
 
-/// Lightweight single-row session bookmark strip:
+private struct BookmarkStripSizeKey: PreferenceKey {
+    static let defaultValue: CGSize = .zero
+    static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
+        let next = nextValue()
+        if next.width > 0 || next.height > 0 { value = next }
+    }
+}
+
+private struct BookmarkChipFramesKey: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
+private struct HoverCardWidthKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        let next = nextValue()
+        if next > 0 { value = next }
+    }
+}
+
+/// Calm single-row session bookmark strip:
 /// - Leading Pin toggle locks the current conversation across tab switches.
-/// - Active conversation expands gently to show website favicon + short title.
-/// - Bookmarked and recent conversations stay compact as scannable site favicons
-///   (hover reveals full title/site/time; single click switches sidebar chat without yanking Safari).
+/// - Bookmarked and recent conversations stay compact as uniform, visually restrained site icons
+///   (active item stands out cleanly; inactive icons stay muted until hovered).
+/// - Hovering any icon immediately reveals a floating title preview card without shifting layout.
 struct SessionBookmarkStrip: View {
     @ObservedObject var archive: ConversationArchive
     @ObservedObject var workspace: TopicWorkspace
@@ -15,6 +38,17 @@ struct SessionBookmarkStrip: View {
     @ObservedObject var siteIcons: SiteIconStore
 
     @AppStorage(AppLanguage.defaultsKey) private var appLanguageRaw = AppLanguage.zhHans.rawValue
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var hoveredEntryID: String? = nil
+    @State private var stripSize: CGSize = .zero
+    @State private var chipFrames: [String: CGRect] = [:]
+    @State private var hoverCardWidth: CGFloat = 0
+
+    private static let recentStripLimit = 5
+    private static let coordinateSpaceName = "safapiBookmarkStrip"
+
     private var lang: ResolvedAppLanguage { AppLanguage.from(raw: appLanguageRaw).resolved() }
 
     private static let zhDateFormatter: RelativeDateTimeFormatter = {
@@ -49,7 +83,7 @@ struct SessionBookmarkStrip: View {
 
     private func buildEntries() -> (bookmarked: [StripEntry], recent: [StripEntry]) {
         _ = archive.revision
-        let split = archive.stripConversations(ephemeral: ephemeral, recentLimit: 10)
+        let split = archive.stripConversations(ephemeral: ephemeral, recentLimit: Self.recentStripLimit)
         var bookmarkedEntries = split.bookmarked.map { rec in
             StripEntry(
                 id: rec.id,
@@ -110,6 +144,9 @@ struct SessionBookmarkStrip: View {
                 bookmarkedEntries.append(currentEntry)
             } else {
                 recentEntries.insert(currentEntry, at: 0)
+                if recentEntries.count > Self.recentStripLimit {
+                    recentEntries = Array(recentEntries.prefix(Self.recentStripLimit))
+                }
             }
         }
         return (bookmarkedEntries, recentEntries)
@@ -129,18 +166,20 @@ struct SessionBookmarkStrip: View {
 
     var body: some View {
         let entries = buildEntries()
+        let allEntries = entries.bookmarked + entries.recent
         let linkedCount = workspace.linkedTabCount(in: tabs.registry)
+        let hoveredEntry = hoveredEntryID.flatMap { id in allEntries.first(where: { $0.id == id }) }
 
         HStack(spacing: 5) {
             pinContextButton
 
             Rectangle()
-                .fill(SafaPiTheme.line.opacity(0.6))
+                .fill(SafaPiTheme.line.opacity(0.55))
                 .frame(width: 0.75, height: 13)
 
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 5) {
                         ForEach(entries.bookmarked) { entry in
                             bookmarkChip(entry: entry, isActive: entry.id == activeScopeID, linkedCount: linkedCount)
                                 .id(entry.id)
@@ -148,7 +187,7 @@ struct SessionBookmarkStrip: View {
 
                         if !entries.bookmarked.isEmpty && !entries.recent.isEmpty {
                             Rectangle()
-                                .fill(SafaPiTheme.line.opacity(0.55))
+                                .fill(SafaPiTheme.line.opacity(0.50))
                                 .frame(width: 0.75, height: 12)
                                 .padding(.horizontal, 1)
                         }
@@ -161,7 +200,7 @@ struct SessionBookmarkStrip: View {
                     .padding(.vertical, 2)
                 }
                 .onChange(of: activeScopeID) { _, next in
-                    withAnimation(.easeOut(duration: 0.16)) {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
                         proxy.scrollTo(next, anchor: .center)
                     }
                 }
@@ -172,6 +211,116 @@ struct SessionBookmarkStrip: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 3)
         .background(SafaPiTheme.paper)
+        .background(
+            GeometryReader { geo in
+                Color.clear.preference(key: BookmarkStripSizeKey.self, value: geo.size)
+            }
+        )
+        .coordinateSpace(name: Self.coordinateSpaceName)
+        .onPreferenceChange(BookmarkStripSizeKey.self) { stripSize = $0 }
+        .onPreferenceChange(BookmarkChipFramesKey.self) { chipFrames = $0 }
+        .overlay(alignment: .topLeading) {
+            if let hoveredEntry {
+                floatingHoverPreview(for: hoveredEntry)
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: hoveredEntryID)
+        .onDisappear {
+            hoveredEntryID = nil
+        }
+    }
+
+    @ViewBuilder
+    private func floatingHoverPreview(for entry: StripEntry) -> some View {
+        let isActive = entry.id == activeScopeID
+        let maxCardWidth = max(140, min(268, stripSize.width - 16))
+        let anchorMidX = chipFrames[entry.id]?.midX ?? (stripSize.width / 2)
+        let effectiveWidth = hoverCardWidth > 0 ? min(hoverCardWidth, maxCardWidth) : min(maxCardWidth, 180)
+        let clampedX = min(
+            max(anchorMidX - effectiveWidth / 2, 8),
+            max(8, stripSize.width - effectiveWidth - 8)
+        )
+        let subtitle = hoverSubtitle(for: entry, isActive: isActive)
+
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                if entry.isBookmarked {
+                    Image(systemName: "bookmark.fill")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(SafaPiTheme.accent)
+                }
+                Text(localizedTitle(entry.title))
+                    .safapiFont(.small, weight: .semibold)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+
+            if !subtitle.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(Array(subtitle.enumerated()), id: \.offset) { idx, part in
+                        if idx > 0 {
+                            Rectangle()
+                                .fill(SafaPiTheme.line.opacity(0.65))
+                                .frame(width: 0.75, height: 8)
+                        }
+                        Text(part)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5.5)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(SafaPiTheme.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(SafaPiTheme.line.opacity(colorScheme == .dark ? 0.85 : 0.70), lineWidth: 0.75)
+        )
+        .shadow(
+            color: Color.black.opacity(colorScheme == .dark ? 0.42 : 0.14),
+            radius: 10,
+            x: 0,
+            y: 4
+        )
+        .background(
+            GeometryReader { geo in
+                Color.clear.preference(key: HoverCardWidthKey.self, value: geo.size.width)
+            }
+        )
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: maxCardWidth, alignment: .leading)
+        .onPreferenceChange(HoverCardWidthKey.self) { hoverCardWidth = $0 }
+        .offset(x: clampedX, y: max(26, stripSize.height) + 4)
+        .animation(nil, value: clampedX)
+        .allowsHitTesting(false)
+    }
+
+    private func hoverSubtitle(for entry: StripEntry, isActive: Bool) -> [String] {
+        var parts: [String] = []
+        if isActive {
+            parts.append(L10n.t("当前对话", "Current", lang))
+        }
+        if let group = entry.nativeTabGroup, !group.isEmpty {
+            parts.append(L10n.t("标签页组 \(group)", "Group \(group)", lang))
+        } else if let host = entry.siteHost, !host.isEmpty {
+            parts.append(host)
+        }
+        if entry.messageCount > 0 {
+            parts.append(L10n.t("\(entry.messageCount) 条", "\(entry.messageCount) msgs", lang))
+        }
+        if let date = entry.updatedAt {
+            let formatter = lang == .en ? Self.enDateFormatter : Self.zhDateFormatter
+            parts.append(formatter.localizedString(for: date, relativeTo: Date()))
+        }
+        return parts
     }
 
     private var pinContextButton: some View {
@@ -254,13 +403,13 @@ struct SessionBookmarkStrip: View {
         SessionBookmarkPill(
             isActive: isActive,
             isBookmarked: entry.isBookmarked,
-            shortLabel: shortChipLabel(for: entry),
             linkedCount: isActive && linkedCount > 1 ? linkedCount : 0,
+            isHovered: hoveredEntryID == entry.id,
             icon: {
                 SiteIconBadge(
                     store: siteIcons,
                     kind: iconKind,
-                    size: 14,
+                    size: isActive ? 14 : 13,
                     overrideImage: liveOverrideImage,
                     overrideBackdrop: liveOverrideBackdrop,
                     activeTab: activeTab,
@@ -268,12 +417,27 @@ struct SessionBookmarkStrip: View {
                     allowPageProbe: allowLiveProbe
                 )
             },
+            onHoverChange: { hovering in
+                if hovering {
+                    hoveredEntryID = entry.id
+                } else if hoveredEntryID == entry.id {
+                    hoveredEntryID = nil
+                }
+            },
             action: {
+                hoveredEntryID = nil
                 guard !isActive else { return }
                 workspace.selectHistoricalConversation(entry.id, registry: tabs.registry)
             }
         )
-        .help(tooltipText(for: entry, isActive: isActive))
+        .background(
+            GeometryReader { geo in
+                Color.clear.preference(
+                    key: BookmarkChipFramesKey.self,
+                    value: [entry.id: geo.frame(in: .named(Self.coordinateSpaceName))]
+                )
+            }
+        )
         .accessibilityLabel(accessibilityText(for: entry, isActive: isActive))
         .contextMenu {
             if !entry.isLiveUnsavedCurrent || entry.isBookmarked {
@@ -333,32 +497,6 @@ struct SessionBookmarkStrip: View {
         }
     }
 
-    private func shortChipLabel(for entry: StripEntry) -> String {
-        if let group = entry.nativeTabGroup, !group.isEmpty {
-            return String(group.prefix(12))
-        }
-        if let host = entry.siteHost, !host.isEmpty {
-            return compactSiteLabel(host)
-        }
-        if let url = entry.pageURL, let host = WebsiteIconPolicy.normalizedSiteHost(from: url) {
-            return compactSiteLabel(host)
-        }
-        let cleanTitle = localizedTitle(entry.title).trimmingCharacters(in: .whitespacesAndNewlines)
-        return cleanTitle.isEmpty ? L10n.t("对话", "Chat", lang) : String(cleanTitle.prefix(12))
-    }
-
-    private func compactSiteLabel(_ rawHost: String) -> String {
-        let normalized = WebsiteIconPolicy.normalizedSiteHost(from: rawHost) ?? rawHost.lowercased()
-        let parts = normalized.split(separator: ".").map(String.init)
-        if parts.count >= 2 {
-            let candidate = parts[0]
-            if candidate.count >= 2 && candidate.count <= 14 {
-                return candidate
-            }
-        }
-        return String(normalized.prefix(14))
-    }
-
     private func localizedTitle(_ title: String) -> String {
         guard lang == .en else { return title }
         if title == "历史对话" { return "Saved Chat" }
@@ -368,30 +506,6 @@ struct SessionBookmarkStrip: View {
             return "Tab Group: " + title.dropFirst("标签页组：".count)
         }
         return title
-    }
-
-    private func tooltipText(for entry: StripEntry, isActive: Bool) -> String {
-        var lines: [String] = [localizedTitle(entry.title)]
-        var meta: [String] = []
-        if let group = entry.nativeTabGroup, !group.isEmpty {
-            meta.append(L10n.t("标签页组 \(group)", "Tab Group \(group)", lang))
-        } else if let host = entry.siteHost, !host.isEmpty {
-            meta.append(host)
-        }
-        if entry.messageCount > 0 {
-            meta.append(L10n.t("\(entry.messageCount) 条消息", "\(entry.messageCount) msgs", lang))
-        }
-        if let date = entry.updatedAt {
-            let formatter = lang == .en ? Self.enDateFormatter : Self.zhDateFormatter
-            meta.append(formatter.localizedString(for: date, relativeTo: Date()))
-        }
-        if !meta.isEmpty {
-            lines.append(meta.joined(separator: "  "))
-        }
-        if !isActive {
-            lines.append(L10n.t("轻点查看对话，右键可并入当前页或切回原网页", "Click to switch chat; right-click to include current page or open source tab", lang))
-        }
-        return lines.joined(separator: "\n")
     }
 
     private func accessibilityText(for entry: StripEntry, isActive: Bool) -> String {
@@ -409,75 +523,66 @@ struct SessionBookmarkStrip: View {
 private struct SessionBookmarkPill<Icon: View>: View {
     let isActive: Bool
     let isBookmarked: Bool
-    let shortLabel: String
     let linkedCount: Int
+    let isHovered: Bool
     @ViewBuilder let icon: () -> Icon
+    let onHoverChange: (Bool) -> Void
     let action: () -> Void
 
-    @State private var isHovered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: action) {
-            if isActive {
-                HStack(spacing: 4) {
-                    icon()
-                    Text(shortLabel)
-                        .safapiFont(.small, weight: .medium)
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(maxWidth: 108, alignment: .leading)
-                    if linkedCount > 1 {
+            ZStack {
+                HStack(spacing: 3) {
+                    ZStack(alignment: .bottomTrailing) {
+                        icon()
+                            .saturation(isActive || isHovered ? 1.0 : 0.25)
+                            .opacity(isActive ? 1.0 : (isHovered ? 0.98 : 0.65))
+                        if isBookmarked && !isActive {
+                            Circle()
+                                .fill(SafaPiTheme.accent)
+                                .frame(width: 4.5, height: 4.5)
+                                .overlay(Circle().stroke(SafaPiTheme.paper, lineWidth: 0.8))
+                                .offset(x: 2, y: 2)
+                        }
+                    }
+
+                    if isActive && linkedCount > 1 {
                         Text("\(linkedCount)")
                             .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
                             .foregroundStyle(SafaPiTheme.accent)
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 0.5)
-                            .background(SafaPiTheme.accent.opacity(0.14), in: Capsule())
-                    }
-                    if isBookmarked {
-                        Image(systemName: "bookmark.fill")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundStyle(SafaPiTheme.accent.opacity(0.85))
+                            .padding(.trailing, 1)
                     }
                 }
-                .padding(.horizontal, 6.5)
-                .frame(height: 22)
+                .padding(.horizontal, isActive && linkedCount > 1 ? 6 : 0)
+                .frame(minWidth: 26, minHeight: 22)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(SafaPiTheme.accent.opacity(0.12))
+                        .fill(isActive ? SafaPiTheme.accent.opacity(0.14) : (isHovered ? SafaPiTheme.tint : Color.clear))
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .stroke(SafaPiTheme.accent.opacity(0.32), lineWidth: 0.75)
+                        .stroke(
+                            isActive
+                                ? SafaPiTheme.accent.opacity(0.36)
+                                : (isHovered ? SafaPiTheme.line.opacity(0.65) : Color.clear),
+                            lineWidth: isActive ? 0.8 : 0.6
+                        )
                 )
-            } else {
-                ZStack(alignment: .bottomTrailing) {
-                    icon()
-                        .opacity(isHovered ? 1.0 : 0.86)
-                    if isBookmarked {
-                        Circle()
+                .overlay(alignment: .bottom) {
+                    if isActive {
+                        Capsule()
                             .fill(SafaPiTheme.accent)
-                            .frame(width: 4.5, height: 4.5)
-                            .overlay(Circle().stroke(SafaPiTheme.paper, lineWidth: 0.8))
-                            .offset(x: 2, y: 2)
+                            .frame(width: 10, height: 1.75)
+                            .offset(y: -0.5)
                     }
                 }
-                .frame(width: 24, height: 22)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(isHovered ? SafaPiTheme.tint : Color.clear)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .stroke(isHovered ? SafaPiTheme.line.opacity(0.65) : Color.clear, lineWidth: 0.6)
-                )
             }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .scaleEffect(!reduceMotion && isHovered && !isActive ? 1.04 : 1.0)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
-        .onHover { isHovered = $0 }
+        .onHover { onHoverChange($0) }
     }
 }

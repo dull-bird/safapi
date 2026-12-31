@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/dull-bird/safapi/releases/download/v0.12.1/SafaPi-0.12.1-universal.dmg"><strong>下载 macOS 通用版 DMG (v0.12.1)</strong></a> ·
+  <a href="https://github.com/dull-bird/safapi/releases/download/v0.12.2/SafaPi-0.12.2-universal.dmg"><strong>下载 macOS 通用版 DMG (v0.12.2)</strong></a> ·
   <a href="https://dull-bird.github.io/safapi/">官网主页</a> ·
   <a href="README.md">English</a> ·
   <a href="CHANGELOG.md">更新日志</a> ·
@@ -101,8 +101,9 @@
 
 ---
 
-## v0.12.1 核心升级
+## v0.12.2 核心升级
 
+- **更克制的顶部会话图标条 & 悬停即时标题卡片**：去除标题栏与阅读状态栏重复堆叠的网站 logo，顶部书签条收敛为最多 5 个低饱和度最近会话与已置顶书签（悬停与当前项恢复全彩高亮），并新增零延迟、零跳动的浮层标题预览卡，悬停任意图标即刻显示完整对话标题、域名与时间。
 - **兼容 Antigravity (`agy` 1.6.6+) `call_mcp_tool` 调度协议**：修复新版 `agy` 通过 `call_mcp_tool`（`kind: "execute"`, `ServerName: "safapi"`）调用浏览器操控、页面检查、标重点、翻译与搜索工具时被 ACP 权限门禁误拦截的问题，自动解包工具名与参数以显示准确中文状态，同时继续对外部 MCP 服务、未知工具与伪造命令保持 fail-closed 拦截。
 - **智能上下文延续与跨标签固定对话**：从已有对话的网页点按钮/链接弹出新标签页，或在同一标签页内顺着点击链接跳页时，自动延续当前上下文（顶部提供一键**「拆为新对话」**随时拆分）；切到无关的已有标签页时正常切换防串台，并可随时点击左上角**「固定对话」**图钉，在多个 Safari 标签页之间带着同一段上下文持续问答。
 - **顶部轻量「会话书签条」**：新增单行轻量图标书签条，当前会话展开显示网站图标与短名（含多页共享计数），置顶书签与最近历史会话以清爽的网站小图标常驻手边（悬停查看完整标题与站点）。轻点书签仅切换侧栏对话、不强行抢切 Safari 标签，并同步提供一键**「并入当前页」**与**「切到原网页」**。
@@ -152,7 +153,7 @@
 
 ### 方式一：下载通用版 DMG（macOS 14+，兼容 Apple Silicon 与 Intel）
 
-1. 在 [GitHub Releases (v0.12.1)](https://github.com/dull-bird/safapi/releases/tag/v0.12.1) 下载 [**SafaPi-0.12.1-universal.dmg**](https://github.com/dull-bird/safapi/releases/download/v0.12.1/SafaPi-0.12.1-universal.dmg)。
+1. 在 [GitHub Releases (v0.12.2)](https://github.com/dull-bird/safapi/releases/tag/v0.12.2) 下载 [**SafaPi-0.12.2-universal.dmg**](https://github.com/dull-bird/safapi/releases/download/v0.12.2/SafaPi-0.12.2-universal.dmg)。
 2. 将 `SafaPi.app` 拖入`应用程序`（`/Applications`）。
 3. 公开开源 DMG 采用纯 **ad-hoc 匿名签名**（未经 Apple 公证），首次打开前请在终端执行一次清除隔离属性即可：
 
